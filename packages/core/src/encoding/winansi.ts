@@ -96,3 +96,40 @@ export function encodePdfStringUtf16(str: string): string {
   }
   return `<${hex}>`;
 }
+
+/**
+ * Encode a JS string as a PDF text string (ISO 32000-1 §7.9.2.2): a literal
+ * when it is printable ASCII, otherwise UTF-16BE with a byte-order mark.
+ * Text strings are read in PDFDocEncoding, not WinAnsi (the two differ in
+ * 0x80–0x9F), so only the ASCII range is safe to write as single bytes.
+ */
+export function encodePdfTextString(str: string): string {
+  return /^[\x20-\x7e]*$/.test(str) ? encodePdfString(str) : encodePdfStringUtf16(str);
+}
+
+/** The bytes a reader sees for encodePdfTextString(str), for byte-order sorting. */
+export function pdfTextStringBytes(str: string): Uint8Array {
+  if (/^[\x20-\x7e]*$/.test(str)) return encodeWinAnsi(str);
+  const out = new Uint8Array(2 + str.length * 2);
+  out[0] = 0xfe;
+  out[1] = 0xff;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    out[2 + i * 2] = c >> 8;
+    out[3 + i * 2] = c & 0xff;
+  }
+  return out;
+}
+
+/**
+ * Encode a PDF name (ISO 32000-1 §7.3.5): the UTF-8 bytes, with every byte
+ * that is not a regular character written as #XX.
+ */
+export function encodePdfName(name: string): string {
+  let out = '/';
+  for (const b of new TextEncoder().encode(name)) {
+    const regular = b > 0x20 && b < 0x7f && !'()<>[]{}/%#'.includes(String.fromCharCode(b));
+    out += regular ? String.fromCharCode(b) : '#' + b.toString(16).toUpperCase().padStart(2, '0');
+  }
+  return out;
+}
