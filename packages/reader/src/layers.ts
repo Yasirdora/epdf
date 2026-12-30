@@ -53,7 +53,10 @@ export class Layers {
     if (depth > 30) return true;
     const values = operands.map((operand) => {
       const item = this.file.resolve(operand);
-      return Array.isArray(item) ? this.evaluate(item, depth + 1) : this.visible(item);
+      // Only groups and nested expressions are operands. Another membership
+      // dictionary could lead straight back to this one.
+      if (Array.isArray(item)) return this.evaluate(item, depth + 1);
+      return !(item instanceof Dict) || !this.off.has(item);
     });
     const name = operator instanceof Name ? operator.name : '';
     return name === 'And' ? values.every(Boolean) : name === 'Not' ? !values[0] : values.some(Boolean);

@@ -147,7 +147,7 @@ export class Parser {
   private wordMayFollow(at: number): boolean {
     for (let i = at; i < this.end && KIND[this.bytes[i]!] === Kind.Regular; i++) {
       const byte = this.bytes[i]!;
-      if (byte >= 48 && byte <= 57 && i === at) return false;
+      if (byte >= 48 && byte <= 57) return false;
     }
     return true;
   }
@@ -186,7 +186,8 @@ export class Parser {
         if (bytes[at + 1] === 10) at++;
         byte = 10;
       } else if (byte === 92) {
-        byte = bytes[++at] ?? 0;
+        if (++at >= end) break;
+        byte = bytes[at]!;
         if (byte === 13) {
           if (bytes[at + 1] === 10) at++;
           continue;

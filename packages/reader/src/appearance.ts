@@ -10,7 +10,7 @@ export function describe(annotation: Dict): Stream | undefined {
   const kind = annotation.name('Subtype') ?? '';
   const draw = DRAW[kind];
   const rect = annotation.numbers('Rect');
-  if (!draw || !rect) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(DRAW, kind) || !draw || !rect || rect.length < 4) return undefined;
   const width = annotation.dict('BS')?.number('W') ?? (annotation.array('Border')?.[2] as number | undefined) ?? 1;
   const line = color(annotation.numbers('C'), 'RG');
   const fill = color(annotation.numbers('IC'), 'rg');
@@ -49,11 +49,18 @@ const DRAW: Record<string, (description: Description) => string | undefined> = {
   Highlight: ({ annotation }) => quads(annotation, ([x0, y0, x1, y1, x2, y2, x3, y3]) => `${x0} ${y0} m ${x1} ${y1} l ${x3} ${y3} l ${x2} ${y2} l h`, `${color(annotation.numbers('C'), 'rg')} `, ' f'),
   Underline: ({ annotation }) => quads(annotation, ([, , , , x2, y2, x3, y3]) => `${x2} ${y2 + 1} m ${x3} ${y3 + 1} l`, '', ' S'),
   StrikeOut: ({ annotation }) => quads(annotation, ([x0, y0, x1, y1, x2, y2, x3, y3]) => `${(x0 + x2) / 2} ${(y0 + y2) / 2} m ${(x1 + x3) / 2} ${(y1 + y3) / 2} l`, '', ' S'),
-  Squiggly: ({ annotation }) => quads(annotation, ([, , , , x2, y2, x3]) => {
-    let path = `${x2} ${y2 + 1} m`;
-    for (let x = x2 + 2, up = true; x < x3; x += 2, up = !up) path += ` ${x} ${y2 + (up ? 3 : 1)} l`;
-    return path;
-  }, '', ' S'),
+  Squiggly: ({ annotation }) => {
+    // Bound the whole annotation, even when it spans many lines.
+    let remaining = 100000;
+    return quads(annotation, ([, , , , x2, y2, x3]) => {
+      const steps = Math.max(0, Math.ceil((x3 - x2) / 2));
+      if (!Number.isFinite(steps) || steps > remaining) return undefined;
+      remaining -= steps;
+      let path = `${x2} ${y2 + 1} m`;
+      for (let i = 1; i < steps; i++) path += ` ${x2 + i * 2} ${y2 + (i % 2 ? 3 : 1)} l`;
+      return path;
+    }, '', ' S');
+  },
 };
 
 const isNumber = (value: PdfValue): value is number => typeof value === 'number';
@@ -92,10 +99,14 @@ function polyline(points: number[] | undefined, end: string): string | undefined
 }
 
 /** The marked words, each with its four corners: top left, top right, bottom left, bottom right, as programs write them. */
-function quads(annotation: Dict, draw: (corners: [number, number, number, number, number, number, number, number]) => string, before: string, after: string): string | undefined {
+function quads(annotation: Dict, draw: (corners: [number, number, number, number, number, number, number, number]) => string | undefined, before: string, after: string): string | undefined {
   const points = annotation.numbers('QuadPoints');
   if (!points || points.length < 8) return undefined;
   const parts: string[] = [];
-  for (let i = 0; i + 7 < points.length; i += 8) parts.push(draw(points.slice(i, i + 8) as [number, number, number, number, number, number, number, number]));
+  for (let i = 0; i + 7 < points.length; i += 8) {
+    const part = draw(points.slice(i, i + 8) as [number, number, number, number, number, number, number, number]);
+    if (!part) return undefined;
+    parts.push(part);
+  }
   return before + parts.join(' ') + after;
 }

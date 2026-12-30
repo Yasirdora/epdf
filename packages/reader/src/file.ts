@@ -140,33 +140,41 @@ export class PdfFile implements Resolver {
       const at = queue.shift()!;
       if (seen.has(at)) continue;
       seen.add(at);
-      const { trailer, stream } = this.readSection(at + this.shift);
+      const { trailer, stream } = this.readSection(at + this.shift, seen);
       if (first) {
         this.trailer = trailer;
         this.xrefIsStream = stream;
       } else for (const [key, value] of trailer.entries) if (!this.trailer.entries.has(key)) this.trailer.entries.set(key, value);
-      const hybrid = trailer.raw('XRefStm');
-      if (typeof hybrid === 'number') queue.push(hybrid);
       const before = trailer.raw('Prev');
       if (typeof before === 'number') queue.push(before);
     }
     this.places.set(0, null);
   }
 
-  private readSection(at: number): { trailer: Dict; stream: boolean } {
+  private readSection(at: number, seen: Set<number>): { trailer: Dict; stream: boolean } {
     const parser = new Parser(this.bytes, at, this);
     parser.skipSpace();
     const from = parser.at;
     const first = parser.next();
     if (first instanceof Word && first.word.startsWith('xref')) {
       parser.at = from + 4;
-      return { trailer: this.readTable(parser), stream: false };
+      // In a hybrid section the stream overrides the table, including
+      // free entries used as placeholders for compressed objects.
+      const entries = new Map<number, Place | null>();
+      const trailer = this.readTable(parser, entries);
+      const hybrid = trailer.raw('XRefStm');
+      if (typeof hybrid === 'number' && !seen.has(hybrid)) {
+        seen.add(hybrid);
+        this.readXrefStream(hybrid + this.shift);
+      }
+      for (const [num, place] of entries) this.place(num, place);
+      return { trailer, stream: false };
     }
     if (typeof first === 'number' || first instanceof Ref) return { trailer: this.readXrefStream(from), stream: true };
     throw new Error('file: no cross-reference section where one should be');
   }
 
-  private readTable(parser: Parser): Dict {
+  private readTable(parser: Parser, entries: Map<number, Place | null>): Dict {
     for (;;) {
       const first = parser.next();
       if (first instanceof Word && first.word === 'trailer') break;
@@ -185,7 +193,7 @@ export class PdfFile implements Resolver {
         }
         // Some writers count from 1 although their first entry is that of object 0.
         if (i === 0 && start === 1 && kind.word === 'f' && gen === 65535) start = 0;
-        this.place(start + i, kind.word === 'n' ? { at: at + this.shift, gen } : null);
+        entries.set(start + i, kind.word === 'n' ? { at: at + this.shift, gen } : null);
       }
     }
     const trailer = parser.next();
@@ -209,6 +217,7 @@ export class PdfFile implements Resolver {
       return value;
     };
     const row = widths[0]! + widths[1]! + widths[2]!;
+    if (!row || widths.some((width) => !Number.isSafeInteger(width) || width < 0)) throw new Error('file: invalid cross-reference widths');
     for (let i = 0; i + 1 < ranges.length; i += 2) {
       for (let k = 0; k < ranges[i + 1]! && from + row <= data.length; k++) {
         const type = field(widths[0]!, 1);
