@@ -32,13 +32,13 @@ export async function renderPage(file: PdfFile, page: Page, options: RenderOptio
   const createCanvas = options.createCanvas ?? browserCanvas;
   const canvas = createCanvas(Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale)));
   const missing = new Set<string>();
-  const job: Job = { file, pictures: new PictureReader(file), layers: new Layers(file), fonts: new Map(), glyphs: new WeakMap(), createCanvas, report: (problem) => missing.add(problem), text: [], slice: SLICE };
+  const job: Job = { file, pictures: new PictureReader(file), layers: new Layers(file), fonts: new Map(), glyphs: new WeakMap(), createCanvas, report: (problem) => missing.add(problem), active: new Set(), shadings: new Map(), tiles: new Map(), spare: [], text: [], slice: SLICE };
   const painter = new Painter(job, canvas, pageMatrix(page, scale));
-  painter.white();
   for (const _ of drawPage(painter, file, page)) {
     options.signal?.throwIfAborted();
     await new Promise((resolve) => setTimeout(resolve));
   }
+  painter.paper();
   return { canvas, text: job.text.join('').replace(/[ \t]+\n/g, '\n').trim(), missing: [...missing] };
 }
 

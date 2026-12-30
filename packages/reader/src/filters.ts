@@ -13,8 +13,8 @@ export interface Unfiltered {
 }
 
 export function unfilter({ dict, raw }: Stream): Unfiltered {
-  const filters = list(dict.get('Filter') ?? dict.get('F'), dict, 'Filter');
-  const parms = list(dict.get('DecodeParms') ?? dict.get('DP'), dict, 'DecodeParms');
+  const filters = list(dict.get('Filter'), dict, 'Filter');
+  const parms = list(dict.get('DecodeParms'), dict, 'DecodeParms');
   let bytes = raw;
   for (let i = 0; i < filters.length; i++) {
     const filter = filters[i] instanceof Name ? (filters[i] as Name).name : '';

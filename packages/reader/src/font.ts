@@ -234,6 +234,7 @@ function standardName(name: string): StandardFontName | undefined {
   return undefined;
 }
 
+const inRange = <T>(ranges: Array<[first: number, last: number, value: T]>, cid: number): T | undefined => ranges.find(([first, last]) => cid >= first && cid <= last)?.[2];
 const listOf = (value: PdfValue): PdfValue[] => (Array.isArray(value) ? value : []);
 
 class CompositeFont implements Font {
@@ -245,7 +246,9 @@ class CompositeFont implements Font {
   private readonly map: CMap;
   private readonly unicode: CMap | undefined;
   private readonly widths = new Map<number, number>();
+  private readonly widthRanges: Array<[first: number, last: number, width: number]> = [];
   private readonly verticals = new Map<number, [number, number, number]>();
+  private readonly verticalRanges: Array<[first: number, last: number, metrics: [number, number, number]]> = [];
   private readonly standardWidth: number;
   private readonly standardVertical: readonly [number, number];
   private readonly gids: Uint8Array | undefined;
@@ -302,7 +305,7 @@ class CompositeFont implements Font {
       } else {
         const width = list[i + 2];
         if (typeof second !== 'number' || typeof width !== 'number') return;
-        for (let cid = first; cid <= Math.min(second, first + 0xffff); cid++) this.widths.set(cid, width);
+        this.widthRanges.push([first, second, width]);
         i += 3;
       }
     }
@@ -318,7 +321,7 @@ class CompositeFont implements Font {
         i += 2;
       } else {
         if (typeof second !== 'number') return;
-        for (let cid = first; cid <= Math.min(second, first + 0xffff); cid++) this.verticals.set(cid, list.slice(i + 2, i + 5) as [number, number, number]);
+        this.verticalRanges.push([first, second, list.slice(i + 2, i + 5) as [number, number, number]]);
         i += 5;
       }
     }
@@ -339,10 +342,10 @@ class CompositeFont implements Font {
 
   private glyph(code: number, length: number): Glyph {
     const cid = this.map.cid(code) ?? 0;
-    const width = this.widths.get(cid) ?? this.standardWidth;
+    const width = this.widths.get(cid) ?? inRange(this.widthRanges, cid) ?? this.standardWidth;
     const glyph: Glyph = { width, space: length === 1 && code === 32, text: this.unicode?.texts.get(code) ?? '' };
     if (this.vertical) {
-      const own = this.verticals.get(cid);
+      const own = this.verticals.get(cid) ?? inRange(this.verticalRanges, cid);
       glyph.vertical = own ? { advance: own[0], x: own[1], y: own[2] } : { advance: this.standardVertical[1], x: width / 2, y: this.standardVertical[0] };
     }
     if (this.program) {

@@ -33,7 +33,7 @@ export class PictureReader {
   /** A stencil: opaque where the current colour is to be painted. */
   stencil(stream: Stream): Pixels {
     const samples = this.samples(stream, 1, 1);
-    const inverted = stream.dict.array('Decode')?.[0] === 1 || stream.dict.array('D')?.[0] === 1;
+    const inverted = stream.dict.array('Decode')?.[0] === 1;
     const paint = inverted ? 1 : 0;
     const data = new Uint8ClampedArray(samples.width * samples.height * 4);
     for (let i = 0; i < samples.width * samples.height; i++) if (samples.data[i] === paint) data[i * 4 + 3] = 255;
@@ -47,7 +47,7 @@ export class PictureReader {
     const mask = dict.get('Mask');
     if (soft) return withAlpha(pixels, this.softMask(soft, resources), soft.dict.numbers('Matte'));
     // An explicit mask hides where its samples are 1; a stencil paints where they are 0. That is the same.
-    if (mask instanceof Stream) return withAlpha(pixels, this.stencil(mask));
+    if (mask instanceof Stream && mask.dict.bool('ImageMask')) return withAlpha(pixels, this.stencil(mask));
     if (Array.isArray(mask)) colorKey(samples, mask, pixels.data);
     else if (samples.alpha && (dict.number('SMaskInData') ?? 0) > 0) for (let i = 0; i < samples.alpha.length; i++) pixels.data[i * 4 + 3] = samples.alpha[i]!;
     return pixels;
@@ -55,13 +55,13 @@ export class PictureReader {
 
   private colors(stream: Stream, resources: Dict | undefined): { samples: Samples; pixels: Pixels } {
     const { dict } = stream;
-    const own = dict.get('ColorSpace') ?? dict.get('CS');
+    const own = dict.value('ColorSpace');
     let space = own === null ? undefined : makeColorSpace(own, resources, this.file.data);
-    const samples = this.samples(stream, space?.components, dict.number('BitsPerComponent') ?? dict.number('BPC') ?? 8);
+    const samples = this.samples(stream, space?.components, dict.number('BitsPerComponent') ?? 8);
     if (space?.components !== samples.components) space = makeColorSpace(samples.space ?? deviceSpace(samples.components), resources, this.file.data);
     const { width, height } = samples;
     const data = new Uint8ClampedArray(width * height * 4);
-    space!.fill(samples.data, samples.bits, dict.numbers('Decode') ?? dict.numbers('D'), data);
+    space!.fill(samples.data, samples.bits, dict.numbers('Decode'), data);
     return { samples, pixels: { width, height, data } };
   }
 
@@ -75,8 +75,8 @@ export class PictureReader {
   private samples(stream: Stream, components: number | undefined, depth: number): Samples {
     const { dict } = stream;
     const { bytes, picture } = this.file.unfilter(stream);
-    let width = whole(dict.number('Width') ?? dict.number('W'));
-    let height = whole(dict.number('Height') ?? dict.number('H'));
+    let width = whole(dict.number('Width'));
+    let height = whole(dict.number('Height'));
     if (picture && /^(DCT|DCTDecode)$/.test(picture.filter)) {
       const jpeg = decodeJpeg(bytes, picture.parms?.number('ColorTransform'));
       return { ...jpeg, bits: 8 };

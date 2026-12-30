@@ -115,6 +115,11 @@ export class PdfFile implements Resolver {
   /** The stream's data, for everything that isn't a picture. */
   readonly data = (stream: Stream): Uint8Array => this.unfilter(stream).bytes;
 
+  /** The number of the object a stream is; -1 for a stream made up by the reader. */
+  numberOf(stream: Stream): number {
+    return this.origins.get(stream)?.num ?? -1;
+  }
+
   /** Everything a repaired file needs to be indexed anew: object numbers and where they stand. */
   *index(): Iterable<[number, Place]> {
     for (const [num, place] of this.places) if (place) yield [num, place];

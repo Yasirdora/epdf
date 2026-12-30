@@ -118,6 +118,7 @@ console.log([
   `equal (at most 0.4 % of the page differs): ${share(0.004)}`,
   `close (at most 2 %): ${share(0.02)}`,
   `ePDF can't open, pdf.js can: ${only1('ourError', 'theirError')} · the other way round: ${only1('theirError', 'ourError')} · stopped: ${results.filter(({ crash }) => crash).length}`,
+  `slowest pages: ${[...pages].sort((a, b) => b.ms - a.ms).slice(0, 8).map(({ name, page, ms }) => `${name.replace('.pdf', '')} ${page} (${ms} ms)`).join(', ')}`,
   `pages with something reported as missing: ${pages.filter(({ missing }) => missing?.length).length}`,
   `pages that differ by more than 2 % and report nothing: ${measured.filter(({ off, missing }) => off > 0.02 && !missing?.length).length}`,
 ].join('\n'));

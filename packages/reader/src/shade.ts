@@ -1,50 +1,64 @@
 /** Colours that run (ISO 32000-2, 8.7.4.5) on a canvas. */
 import { apply, invert, multiply, type Matrix } from './matrix.js';
-import type { Canvas, Context } from './painter.js';
+import type { Context } from './painter.js';
 import type { Shading, ShadingPaint } from './shading.js';
 
 /**
  * Covers the whole surface with a shading. `matrix` takes the shading's space
- * to pixels. As a pattern it shows its background where it paints nothing.
+ * to pixels, `own` is an empty surface to prepare it on (put back into `spare`).
+ * As a pattern the shading shows its background where it paints nothing.
  */
-export function fillShading(context: Context, shading: Shading, matrix: Matrix, createCanvas: (width: number, height: number) => Canvas, pattern: boolean): void {
+export function fillShading(context: Context, shading: Shading, matrix: Matrix, own: Context, pattern: boolean, spare: Context[]): void {
   const { width, height } = context.canvas;
-  const canvas = createCanvas(width, height);
-  const own = canvas.getContext('2d') as Context;
-  if (pattern && shading.background) {
-    own.fillStyle = `rgb(${shading.background.join(' ')})`;
-    own.fillRect(0, 0, width, height);
-  }
-  const { paint, bbox } = shading;
-  own.setTransform(...matrix);
-  if (bbox) {
-    own.beginPath();
-    own.rect(bbox[0]!, bbox[1]!, bbox[2]! - bbox[0]!, bbox[3]! - bbox[1]!);
-    own.clip();
-  }
-  if (paint.kind === 'axial' || paint.kind === 'radial') fillGradient(own, paint, matrix);
-  else {
+  const { paint, bbox, background } = shading;
+  own.save();
+  if (paint.kind === 'mesh' || paint.kind === 'function') {
     const pixels = own.createImageData(width, height);
     if (paint.kind === 'mesh') drawTriangles(pixels, paint, matrix);
     else drawFunction(pixels, paint, matrix);
-    // putImageData ignores the clip; a canvas in between doesn't.
-    const between = createCanvas(width, height);
-    (between.getContext('2d') as Context).putImageData(pixels, 0, 0);
+    own.putImageData(pixels, 0, 0);
+    if (bbox) {
+      own.globalCompositeOperation = 'destination-in';
+      own.setTransform(...matrix);
+      own.fillRect(...boxOf(bbox));
+    }
+  } else {
+    own.setTransform(...matrix);
+    if (bbox) {
+      own.beginPath();
+      own.rect(...boxOf(bbox));
+      own.clip();
+    }
+    fillGradient(own, paint, matrix);
+  }
+  own.restore();
+  if (pattern && background) {
     own.setTransform(1, 0, 0, 1, 0, 0);
-    own.drawImage(between, 0, 0);
+    own.globalCompositeOperation = 'destination-over';
+    own.fillStyle = `rgb(${background.join(' ')})`;
+    own.fillRect(0, 0, width, height);
   }
   context.setTransform(1, 0, 0, 1, 0, 0);
-  context.drawImage(canvas, 0, 0);
+  context.drawImage(own.canvas, 0, 0);
+  spare.push(own);
+}
+
+const boxOf = (box: number[]): [number, number, number, number] => [box[0]!, box[1]!, box[2]! - box[0]!, box[3]! - box[1]!];
+
+/** Undefined for a shading that is more than a gradient. */
+export function gradientOf(context: Context, paint: ShadingPaint): CanvasGradient | undefined {
+  if (paint.kind !== 'axial' && paint.kind !== 'radial') return undefined;
+  const gradient = paint.kind === 'axial' ? context.createLinearGradient(...paint.from, ...paint.to) : context.createRadialGradient(...paint.from, ...paint.to);
+  if (!paint.extend[0]) gradient.addColorStop(0, 'transparent');
+  for (const [offset, color] of paint.stops) gradient.addColorStop(Math.min(1, Math.max(0, offset)), color);
+  if (!paint.extend[1]) gradient.addColorStop(1, 'transparent');
+  return gradient;
 }
 
 function fillGradient(context: Context, paint: Extract<ShadingPaint, { kind: 'axial' | 'radial' }>, matrix: Matrix): void {
   const back = invert(matrix);
   if (!back) return;
-  const gradient = paint.kind === 'axial' ? context.createLinearGradient(...paint.from, ...paint.to) : context.createRadialGradient(...paint.from, ...paint.to);
-  if (!paint.extend[0]) gradient.addColorStop(0, 'transparent');
-  for (const [offset, color] of paint.stops) gradient.addColorStop(Math.min(1, Math.max(0, offset)), color);
-  if (!paint.extend[1]) gradient.addColorStop(1, 'transparent');
-  context.fillStyle = gradient;
+  context.fillStyle = gradientOf(context, paint)!;
   const { width, height } = context.canvas;
   const corners = [apply(back, 0, 0), apply(back, width, 0), apply(back, 0, height), apply(back, width, height)];
   const left = Math.min(...corners.map(([x]) => x));

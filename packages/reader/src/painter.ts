@@ -14,7 +14,7 @@ import { END, Parser, Word } from './parser.js';
 import { halve, type PictureReader, type Pixels } from './picture.js';
 import { makeShading, type Shading } from './shading.js';
 import { BLACK, CAPS, JOINS, blendOf, firstState, type Paint, type State } from './state.js';
-import { fillShading } from './shade.js';
+import { fillShading, gradientOf } from './shade.js';
 import { skipInlinePicture } from './update.js';
 
 export type Canvas = HTMLCanvasElement | OffscreenCanvas;
@@ -29,6 +29,12 @@ export interface Job {
   glyphs: WeakMap<FontProgram, Map<number, Path2D>>;
   createCanvas(width: number, height: number): Canvas;
   report: Report;
+  /** forms, glyphs and patterns being drawn right now: one that contains itself ends here */
+  active: Set<Stream>;
+  shadings: Map<Dict, Shading>;
+  tiles: Map<string, { canvas: Canvas; base: Matrix }>;
+  /** layers that were laid down and can be used again: a page may need thousands, one after the other */
+  spare: Context[];
   text: string[];
   slice: number;
 }
@@ -63,7 +69,12 @@ export class Painter {
     this.home = base;
   }
 
-  white(): void {
+  /** The page is a group of its own (11.4.7): it is drawn on nothing, and only then laid on white paper. */
+  paper(): void {
+    this.reset();
+    this.context.setTransform(1, 0, 0, 1, 0, 0);
+    this.context.globalAlpha = 1;
+    this.context.globalCompositeOperation = 'destination-over';
     this.context.fillStyle = '#ffffff';
     this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
   }
@@ -275,7 +286,7 @@ export class Painter {
     const { path } = this;
     this.path = new Path2D();
     const matrix = this.device();
-    if (fill && !this.hidden) {
+    if (fill && !this.hidden && !this.fillDirectly(path, fill, matrix)) {
       this.paint(this.state.fill, this.state.fillAlpha, (context) => {
         place(context, matrix);
         context.fill(path, fill);
@@ -338,8 +349,53 @@ export class Painter {
     this.lay(layer, alpha);
   }
 
+  /** Patterns a canvas knows itself need no layer: tiles, and gradients without a background or box. */
+  private fillDirectly(path: Path2D, rule: CanvasFillRule, matrix: Matrix): boolean {
+    const { context, state } = this;
+    const { pattern, css: color } = state.fill;
+    if (!pattern || state.mask) return false;
+    const dict = pattern instanceof Stream ? pattern.dict : pattern;
+    const own = multiply(this.home, toMatrix(dict.numbers('Matrix')));
+    let space = matrix;
+    let shape = path;
+    let style: CanvasGradient | CanvasPattern | undefined;
+    if (pattern instanceof Stream) {
+      const back = invert(matrix);
+      if (!back) return false;
+      const { canvas, base } = this.tile(pattern, own, color);
+      style = context.createPattern(canvas, 'repeat')!;
+      style.setTransform(dom(multiply(back, multiply(own, invert(base)!))));
+    } else {
+      const shading = this.shading(dict.get('Shading'));
+      const back = invert(own);
+      if (!back || shading.background || shading.bbox) return false;
+      style = gradientOf(context, shading.paint);
+      if (!style) return false;
+      // A gradient lives in the space it is painted in: the shape is brought there.
+      space = own;
+      shape = new Path2D();
+      shape.addPath(path, dom(multiply(back, matrix)));
+    }
+    context.globalAlpha = state.fillAlpha;
+    context.globalCompositeOperation = state.blend;
+    context.fillStyle = style;
+    place(context, space);
+    context.fill(shape, rule);
+    return true;
+  }
+
+  /** An empty surface as large as this one. */
   private layer(): Context {
-    return this.job.createCanvas(this.canvas.width, this.canvas.height).getContext('2d') as Context;
+    const { width, height } = this.canvas;
+    const { spare } = this.job;
+    const found = spare.findIndex(({ canvas }) => canvas.width === width && canvas.height === height);
+    if (found < 0) return this.job.createCanvas(width, height).getContext('2d', { willReadFrequently: false }) as Context;
+    const [layer] = spare.splice(found, 1) as [Context];
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.globalAlpha = 1;
+    layer.globalCompositeOperation = 'source-over';
+    layer.clearRect(0, 0, width, height);
+    return layer;
   }
 
   private lay(layer: Context, alpha: number): void {
@@ -354,6 +410,7 @@ export class Painter {
     context.globalAlpha = alpha;
     context.globalCompositeOperation = state.blend;
     context.drawImage(layer.canvas, 0, 0);
+    this.job.spare.push(layer);
   }
 
   private fillPattern(layer: Context, { pattern, css: color }: Paint): void {
@@ -362,30 +419,44 @@ export class Painter {
     layer.globalAlpha = 1;
     layer.globalCompositeOperation = 'source-in';
     if (pattern instanceof Stream) this.fillTiles(layer, pattern, matrix, color);
-    else fillShading(layer, this.shading(dict.get('Shading')), matrix, this.job.createCanvas, true);
+    else fillShading(layer, this.shading(dict.get('Shading')), matrix, this.layer(), true, this.job.spare);
   }
 
   private fillTiles(layer: Context, pattern: Stream, matrix: Matrix, color: string): void {
+    const { canvas, base } = this.tile(pattern, matrix, color);
+    const fill = layer.createPattern(canvas, 'repeat')!;
+    fill.setTransform(dom(multiply(matrix, invert(base)!)));
+    layer.fillStyle = fill;
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.fillRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  /** One cell of a pattern, drawn once for each size and colour. `base` takes the pattern's space to the cell's pixels. */
+  private tile(pattern: Stream, matrix: Matrix, color: string): { canvas: Canvas; base: Matrix } {
     const { dict } = pattern;
+    if (this.job.active.has(pattern)) throw new Error('a pattern contains itself');
     const box = dict.numbers('BBox');
-    let stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
-    let stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
+    const stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
+    const stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
     if (!box || !stepX || !stepY) throw new Error('a pattern has no size');
-    // A step far below a pixel would be a solid mass of cells; the cell itself then sets the pace.
-    if (stepX * Math.hypot(matrix[0], matrix[1]) < 1) stepX = Math.abs(box[2]! - box[0]!);
-    if (stepY * Math.hypot(matrix[2], matrix[3]) < 1) stepY = Math.abs(box[3]! - box[1]!);
+    if (stepX * Math.hypot(matrix[0], matrix[1]) < 0.5 || stepY * Math.hypot(matrix[2], matrix[3]) < 0.5) throw new Error('a pattern has steps far below a pixel');
     const pixels = (step: number, x: number, y: number): number => Math.min(3000, Math.max(1, Math.round(step * Math.hypot(x, y))));
     const width = pixels(stepX, matrix[0], matrix[1]);
     const height = pixels(stepY, matrix[2], matrix[3]);
+    const uncolored = dict.number('PaintType') === 2;
+    const key = [this.job.file.numberOf(pattern), width, height, uncolored ? color : ''].join(' ');
+    const known = this.job.tiles.get(key);
+    if (known) return known;
     const tile = this.job.createCanvas(width, height);
     const base: Matrix = [width / stepX, 0, 0, height / stepY, (-box[0]! * width) / stepX, (-box[1]! * height) / stepY];
     // A cell larger than its step reaches into the cells after it.
     const over = (size: number, step: number): number => Math.min(4, Math.max(0, Math.ceil(size / step - 1.001)));
     const data = this.job.file.data(pattern);
+    this.job.active.add(pattern);
     for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
       for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) {
         const painter = this.child(tile, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]));
-        if (dict.number('PaintType') === 2) {
+        if (uncolored) {
           painter.state.fill = painter.state.stroke = { space: undefined, css: color };
           painter.colorless = true;
         }
@@ -393,22 +464,24 @@ export class Painter {
         for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
       }
     }
-    const fill = layer.createPattern(tile, 'repeat')!;
-    fill.setTransform(dom(multiply(matrix, invert(base)!)));
-    layer.fillStyle = fill;
-    layer.setTransform(1, 0, 0, 1, 0, 0);
-    layer.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.job.active.delete(pattern);
+    const made = { canvas: tile, base };
+    this.job.tiles.set(key, made);
+    return made;
   }
 
   private shading(value: PdfValue): Shading {
     if (!(value instanceof Dict || value instanceof Stream)) throw new Error('a shading is missing');
-    return makeShading(value, this.resources, this.job.file.data);
+    const key = value instanceof Stream ? value.dict : value;
+    let shading = this.job.shadings.get(key);
+    if (!shading) this.job.shadings.set(key, (shading = makeShading(value, this.resources, this.job.file.data)));
+    return shading;
   }
 
   private shade(key: PdfValue | undefined): void {
     if (this.hidden) return;
     const layer = this.layer();
-    fillShading(layer, this.shading(this.resource('Shading', key)), this.device(), this.job.createCanvas, false);
+    fillShading(layer, this.shading(this.resource('Shading', key)), this.device(), this.layer(), false, this.job.spare);
     this.lay(layer, this.state.fillAlpha);
   }
 
@@ -439,6 +512,16 @@ export class Painter {
   }
 
   *form(stream: Stream, before?: Matrix): Generator<void> {
+    if (this.job.active.has(stream)) throw new Error('a form contains itself');
+    this.job.active.add(stream);
+    try {
+      yield* this.drawForm(stream, before);
+    } finally {
+      this.job.active.delete(stream);
+    }
+  }
+
+  private *drawForm(stream: Stream, before?: Matrix): Generator<void> {
     const { dict } = stream;
     const data = this.job.file.data(stream);
     const resources = dict.dict('Resources') ?? this.resources;
@@ -512,13 +595,13 @@ export class Painter {
 
   private picture(stream: Stream): void {
     const { dict } = stream;
-    const stencil = dict.bool('ImageMask') ?? dict.bool('IM') ?? false;
+    const stencil = dict.bool('ImageMask') ?? false;
     const matrix = multiply(this.device(), [1, 0, 0, -1, 0, 1]);
     const width = Math.hypot(matrix[0], matrix[1]);
     const height = Math.hypot(matrix[2], matrix[3]);
     let pixels: Pixels = stencil ? this.job.pictures.stencil(stream) : this.job.pictures.picture(stream, this.resources);
-    while (pixels.width > width * 2 && pixels.height > height * 2) pixels = halve(pixels);
-    const smooth = (dict.bool('Interpolate') ?? dict.bool('I') ?? false) || width < pixels.width * 3 || height < pixels.height * 3;
+    while (pixels.width > Math.max(1, width * 2) && pixels.height > Math.max(1, height * 2)) pixels = halve(pixels);
+    const smooth = (dict.bool('Interpolate') ?? false) || width < pixels.width * 3 || height < pixels.height * 3;
     const canvas = this.job.createCanvas(pixels.width, pixels.height);
     const context = canvas.getContext('2d') as Context;
     context.putImageData(new ImageData(pixels.data as ImageDataArray, pixels.width, pixels.height), 0, 0);
@@ -540,9 +623,10 @@ export class Painter {
     const dict = new Dict();
     for (let key = parser.next(); key !== END && !(key instanceof Word); key = parser.next()) if (key instanceof Name) dict.entries.set(key.name, parser.value());
     const data = skipInlinePicture(parser);
-    const space = dict.raw('CS') ?? dict.raw('ColorSpace');
-    if (space instanceof Name) dict.entries.set('CS', this.resource('ColorSpace', space) ?? Name.of(INLINE_SPACES[space.name] ?? space.name));
-    else if (Array.isArray(space)) dict.entries.set('CS', space.map((item) => (item instanceof Name ? Name.of(INLINE_SPACES[item.name] ?? item.name) : item)));
+    for (const [short, long] of Object.entries(INLINE_KEYS)) if (dict.has(short)) dict.entries.set(long, dict.raw(short)!);
+    const space = dict.raw('ColorSpace');
+    if (space instanceof Name) dict.entries.set('ColorSpace', this.resource('ColorSpace', space) ?? Name.of(INLINE_SPACES[space.name] ?? space.name));
+    else if (Array.isArray(space)) dict.entries.set('ColorSpace', space.map((item) => (item instanceof Name ? Name.of(INLINE_SPACES[item.name] ?? item.name) : item)));
     if (!this.hidden) this.picture(new Stream(dict, data));
   }
 
@@ -667,7 +751,8 @@ export class Painter {
   private *showType3(font: Font, placed: Array<{ glyph: Glyph; matrix: Matrix }>): Generator<void> {
     if (this.state.textMode === 3) return;
     for (const { glyph, matrix } of placed) {
-      if (!glyph.proc) continue;
+      if (!glyph.proc || this.job.active.has(glyph.proc)) continue;
+      this.job.active.add(glyph.proc);
       if (this.depth >= DEEPEST) throw new Error('glyphs are nested too deeply');
       const { colorless } = this;
       this.save();
@@ -682,6 +767,7 @@ export class Painter {
         while (this.stack.length > level) this.restore();
         this.restore();
         this.colorless = colorless;
+        this.job.active.delete(glyph.proc);
       }
     }
   }
@@ -693,6 +779,8 @@ function changesColors(state: Dict): boolean {
   return curve !== null && !(curve instanceof Name);
 }
 
+/** Pictures inside the content use short names (table 91); where a file has both, the short one counts. */
+const INLINE_KEYS: Record<string, string> = { BPC: 'BitsPerComponent', CS: 'ColorSpace', D: 'Decode', DP: 'DecodeParms', F: 'Filter', H: 'Height', IM: 'ImageMask', I: 'Interpolate', W: 'Width' };
 const INLINE_SPACES: Record<string, string> = { G: 'DeviceGray', RGB: 'DeviceRGB', CMYK: 'DeviceCMYK', I: 'Indexed' };
 
 const place = (context: Context, [a, b, c, d, e, f]: Matrix): void => context.setTransform(a, b, c, d, e, f);

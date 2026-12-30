@@ -45,17 +45,14 @@ function sideBySide(ours, theirs) {
   return canvas.toDataURL('image/jpeg', 0.8);
 }
 
+/** pdf.js gives up some broken files only after a long time, or never. */
+const within = (promise, ms) => Promise.race([promise, new Promise((_, fail) => setTimeout(fail, ms, new Error(`more than ${ms / 1000} seconds`)))]);
+
 globalThis.compare = async (name, most, password, all) => {
   const bytes = new Uint8Array(await (await fetch(`/files/${encodeURIComponent(name)}`)).arrayBuffer());
-  const result = { name, pages: [], missing: [] };
+  const result = { name, pages: [] };
   let doc;
   let file;
-  try {
-    doc = await pdfjs.getDocument({ data: bytes.slice(), password, ...HELP }).promise;
-    result.theirPages = doc.numPages;
-  } catch (error) {
-    result.theirError = message(error);
-  }
   const start = performance.now();
   try {
     file = new epdf.PdfFile(bytes, { password });
@@ -65,21 +62,16 @@ globalThis.compare = async (name, most, password, all) => {
     result.ourError = message(error);
   }
   result.openMs = Math.round(performance.now() - start);
+  try {
+    doc = await within(pdfjs.getDocument({ data: bytes.slice(), password, ...HELP }).promise, 8000);
+    result.theirPages = doc.numPages;
+  } catch (error) {
+    result.theirError = message(error);
+  }
   for (let i = 0; i < Math.min(most, Math.max(file?.pages.length ?? 0, doc?.numPages ?? 0)); i++) {
     const page = { page: i + 1 };
     let ours;
     let theirs;
-    try {
-      const own = await doc.getPage(i + 1);
-      const viewport = own.getViewport({ scale: WIDTH / own.getViewport({ scale: 1 }).width });
-      theirs = document.createElement('canvas');
-      theirs.width = WIDTH;
-      theirs.height = Math.max(1, Math.round(viewport.height));
-      await own.render({ canvas: theirs, viewport }).promise;
-    } catch (error) {
-      theirs = undefined;
-      page.theirError = message(error);
-    }
     const began = performance.now();
     try {
       const own = file.pages[i];
@@ -91,11 +83,26 @@ globalThis.compare = async (name, most, password, all) => {
       page.ourError = message(error);
     }
     page.ms = Math.round(performance.now() - began);
+    try {
+      theirs = await within(drawTheirs(doc, i + 1), 8000);
+    } catch (error) {
+      page.theirError = message(error);
+    }
     if (ours && theirs) Object.assign(page, difference(ours, theirs));
     if (all || (page.off ?? 1) > 0.004) page.picture = sideBySide(ours, theirs);
     result.pages.push(page);
   }
-  await doc?.destroy?.();
+  doc?.destroy?.();
   return result;
 };
+
+async function drawTheirs(doc, number) {
+  const own = await doc.getPage(number);
+  const viewport = own.getViewport({ scale: WIDTH / own.getViewport({ scale: 1 }).width });
+  const canvas = document.createElement('canvas');
+  canvas.width = WIDTH;
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  await own.render({ canvas, viewport }).promise;
+  return canvas;
+}
 globalThis.ready = true;
