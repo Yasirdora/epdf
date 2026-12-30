@@ -1,0 +1,51 @@
+/** Optional content (ISO 32000-2, 8.11): the parts of a page that a file switches off. */
+import type { PdfFile } from './file.js';
+import { Dict, Name, Ref, type PdfValue } from './objects.js';
+
+export class Layers {
+  private readonly off = new Set<Dict>();
+  private readonly known = new Set<Dict>();
+
+  constructor(private readonly file: PdfFile) {
+    const properties = file.root?.dict('OCProperties');
+    if (!properties) return;
+    const config = properties.dict('D');
+    for (const group of this.groups(properties.get('OCGs'))) this.known.add(group);
+    if (config?.name('BaseState') === 'OFF') for (const group of this.known) this.off.add(group);
+    for (const group of this.groups(config?.get('ON') ?? null)) this.off.delete(group);
+    for (const group of this.groups(config?.get('OFF') ?? null)) this.off.add(group);
+  }
+
+  private groups(list: PdfValue): Dict[] {
+    const items = Array.isArray(list) ? list : list === null ? [] : [list];
+    return items.map((item) => (item instanceof Ref ? this.file.resolve(item) : item)).filter((item): item is Dict => item instanceof Dict);
+  }
+
+  visible(value: PdfValue): boolean {
+    const dict = this.file.resolve(value);
+    if (!(dict instanceof Dict)) return true;
+    if (dict.name('Type') !== 'OCMD') return !this.off.has(dict);
+    const expression = dict.get('VE');
+    if (Array.isArray(expression)) return this.evaluate(expression, 0);
+    const groups = this.groups(dict.get('OCGs'));
+    if (!groups.length) return true;
+    const on = groups.map((group) => !this.off.has(group));
+    switch (dict.name('P')) {
+      case 'AllOn': return on.every(Boolean);
+      case 'AnyOff': return !on.every(Boolean);
+      case 'AllOff': return !on.some(Boolean);
+      default: return on.some(Boolean);
+    }
+  }
+
+  private evaluate(expression: PdfValue[], depth: number): boolean {
+    const [operator, ...operands] = expression;
+    if (depth > 30) return true;
+    const values = operands.map((operand) => {
+      const item = this.file.resolve(operand);
+      return Array.isArray(item) ? this.evaluate(item, depth + 1) : this.visible(item);
+    });
+    const name = operator instanceof Name ? operator.name : '';
+    return name === 'And' ? values.every(Boolean) : name === 'Not' ? !values[0] : values.some(Boolean);
+  }
+}

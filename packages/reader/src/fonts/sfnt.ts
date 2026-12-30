@@ -1,0 +1,89 @@
+import { readCff } from './cff.js';
+import { cmap } from './cmap.js';
+import { glyf } from './glyf.js';
+import type { FontProgram } from './index.js';
+import { macNames } from './names.js';
+import { program } from './program.js';
+import { check, long, Reader, slice, unsupported, word } from './reader.js';
+
+const empty = new Uint8Array();
+
+function directory(bytes: Uint8Array, start: number) {
+  const tables = new Map<string, Uint8Array>();
+  const count = word(bytes, start + 4);
+  check(count <= 4096 && start + 12 + count * 16 <= bytes.length, 'bad table directory');
+  for (let i = 0; i < count; i++) {
+    const pos = start + 12 + 16 * i;
+    const tag = String.fromCharCode(...bytes.subarray(pos, pos + 4));
+    const offset = long(bytes, pos + 8);
+    const length = long(bytes, pos + 12);
+    if (offset + length <= bytes.length) tables.set(tag, slice(bytes, offset, length));
+  }
+  return tables;
+}
+
+function postNames(post: Uint8Array) {
+  const version = post.length >= 4 ? long(post, 0) : 0;
+  const count = version === 0x20000 && post.length >= 34 ? word(post, 32) : 0;
+  const strings = new Reader(post, 34 + 2 * count);
+  const custom: string[] = [];
+  return (gid: number) => {
+    if (version === 0x10000) return macNames[gid];
+    if (gid >= count || 36 + gid * 2 > post.length) return undefined;
+    const index = word(post, 34 + 2 * gid);
+    if (index < 258) return macNames[index];
+    while (custom.length <= index - 258 && strings.left > 0) {
+      const size = strings.byte();
+      if (size > strings.left) {
+        strings.pos = post.length;
+        break;
+      }
+      custom.push(String.fromCharCode(...strings.take(size)));
+    }
+    return custom[index - 258];
+  };
+}
+
+function widths(hhea: Uint8Array, hmtx: Uint8Array) {
+  const available = Math.floor((hmtx.length + 2) / 4);
+  const count = Math.min(available, (hhea.length >= 36 && word(hhea, 34)) || available);
+  return (gid: number) => count ? word(hmtx, 4 * Math.min(gid, count - 1)) : undefined;
+}
+
+export function readSfnt(bytes: Uint8Array): FontProgram {
+  let start = 0;
+  if (long(bytes, 0) === 0x74746366) {
+    check(long(bytes, 8) > 0, 'empty collection');
+    start = long(bytes, 12);
+  }
+  const version = long(bytes, start);
+  const tables = directory(bytes, start);
+  const width = widths(tables.get('hhea') ?? empty, tables.get('hmtx') ?? empty);
+  const mapping = tables.get('cmap') ?? empty;
+  if (version === 0x4f54544f) {
+    const bytes = tables.get('CFF ');
+    if (!bytes) return unsupported(tables.has('CFF2') ? 'CFF2' : 'OpenType outline format');
+    const font = readCff(bytes);
+    return {
+      ...font, ...cmap(mapping, font.glyphCount),
+      advance: gid => Number.isInteger(gid) && gid >= 0 && gid < font.glyphCount
+        ? width(gid) ?? font.advance(gid) : undefined,
+    };
+  }
+  if (version !== 0x10000 && version !== 0x74727565) return unsupported('sfnt version');
+  const head = tables.get('head');
+  const maxp = tables.get('maxp');
+  const data = tables.get('glyf');
+  const loca = tables.get('loca');
+  check(head && maxp && data && loca, 'missing TrueType table');
+  const units = word(head, 18);
+  const format = word(head, 50);
+  const glyphCount = word(maxp, 4);
+  check(units && glyphCount && format <= 1, 'bad TrueType header');
+  const font = program({
+    kind: 'truetype', glyphCount, matrix: [1 / units, 0, 0, 1 / units, 0, 0],
+    nameOf: postNames(tables.get('post') ?? empty),
+    ...glyf(data, loca, format === 1, glyphCount, width),
+  });
+  return { ...font, ...cmap(mapping, glyphCount) };
+}

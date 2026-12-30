@@ -1,0 +1,67 @@
+{
+  "name": "@epdf/reader",
+  "version": "0.1.0",
+  "description": "Open, show and sign existing PDFs: parser with recovery, decryption, fonts, image codecs, a canvas renderer and append-only updates. Zero runtime dependencies outside ePDF.",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build",
+    "compare": "node compare/run.mjs"
+  },
+  "keywords": [
+    "pdf",
+    "pdf-reader",
+    "pdf-viewer",
+    "pdf-renderer",
+    "pdf-parser",
+    "signature",
+    "incremental-update",
+    "canvas",
+    "zero-dependencies"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@epdf/core": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "esbuild": "^0.25.0",
+    "pdfjs-dist": "6.5.438",
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yasirdora/epdf.git",
+    "directory": "packages/reader"
+  },
+  "homepage": "https://github.com/Yasirdora/epdf/tree/main/packages/reader",
+  "bugs": {
+    "url": "https://github.com/Yasirdora/epdf/issues"
+  }
+}

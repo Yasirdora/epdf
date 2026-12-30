@@ -1,0 +1,698 @@
+/**
+ * Carries out the operators of a page's content (ISO 32000-2, 8 and 9) on a
+ * canvas. Whatever can't be drawn is reported, never left out in silence.
+ */
+import { makeColorSpace, type ColorSpace } from './color.js';
+import type { PdfFile } from './file.js';
+import { makeFont, type Font, type Glyph, type Report } from './font.js';
+import type { FontProgram } from './fonts/index.js';
+import { makeFunction } from './functions.js';
+import type { Layers } from './layers.js';
+import { apply, invert, multiply, toMatrix, type Matrix } from './matrix.js';
+import { Dict, Name, PdfString, Stream, type PdfValue } from './objects.js';
+import { END, Parser, Word } from './parser.js';
+import { halve, type PictureReader, type Pixels } from './picture.js';
+import { makeShading, type Shading } from './shading.js';
+import { BLACK, CAPS, JOINS, blendOf, firstState, type Paint, type State } from './state.js';
+import { fillShading } from './shade.js';
+import { skipInlinePicture } from './update.js';
+
+export type Canvas = HTMLCanvasElement | OffscreenCanvas;
+export type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+/** What all the surfaces of one page share. */
+export interface Job {
+  file: PdfFile;
+  pictures: PictureReader;
+  layers: Layers;
+  fonts: Map<Dict, Font>;
+  glyphs: WeakMap<FontProgram, Map<number, Path2D>>;
+  createCanvas(width: number, height: number): Canvas;
+  report: Report;
+  text: string[];
+  slice: number;
+}
+
+/** Forms in forms in forms: deeper than this is a loop. */
+const DEEPEST = 24;
+/** The size system fonts are set in before they are scaled. */
+const EM = 100;
+
+export class Painter {
+  private readonly context: Context;
+  private state = firstState();
+  private readonly stack: State[] = [];
+  private resources = new Dict();
+  /** device space of the content's own beginning: patterns are fixed to it */
+  private home: Matrix;
+  private path = new Path2D();
+  private point: [number, number] = [0, 0];
+  private clip: CanvasFillRule | undefined;
+  private text: Matrix = [1, 0, 0, 1, 0, 0];
+  private line: Matrix = [1, 0, 0, 1, 0, 0];
+  private textClip: Path2D | undefined;
+  /** for every open marked content: does it hide what is in it? */
+  private readonly marks: boolean[] = [];
+  /** a glyph or a pattern that takes its colour from outside */
+  private colorless = false;
+  private depth = 0;
+  private lastText: { x: number; y: number; size: number } | undefined;
+
+  constructor(private readonly job: Job, readonly canvas: Canvas, private readonly base: Matrix) {
+    this.context = canvas.getContext('2d') as Context;
+    this.home = base;
+  }
+
+  white(): void {
+    this.context.fillStyle = '#ffffff';
+    this.context.fillRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+  report(problem: string): void {
+    this.job.report(problem);
+  }
+  visible(value: PdfValue): boolean {
+    return this.job.layers.visible(value);
+  }
+  /** Back to the state in which the page began. */
+  reset(): void {
+    while (this.stack.length) this.restore();
+    this.state = firstState();
+    this.marks.length = 0;
+  }
+
+  *content(bytes: Uint8Array, resources: Dict): Generator<void> {
+    const outer = this.resources;
+    this.resources = resources;
+    const parser = new Parser(bytes);
+    let operands: PdfValue[] = [];
+    let since = performance.now();
+    for (let token = parser.next(); token !== END; token = parser.next()) {
+      if (!(token instanceof Word)) {
+        if (operands.length < 512) operands.push(token);
+        continue;
+      }
+      try {
+        const more = this.operator(token.word, operands, parser);
+        if (more) yield* more;
+      } catch (error) {
+        this.job.report(`${token.word}: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+      operands = [];
+      if (performance.now() - since > this.job.slice) {
+        yield;
+        since = performance.now();
+      }
+    }
+    this.resources = outer;
+  }
+
+  // ---- operators
+
+  private operator(word: string, args: PdfValue[], parser: Parser): Generator<void> | undefined {
+    const { state } = this;
+    const n = (i: number): number => (typeof args[i] === 'number' ? (args[i] as number) : 0);
+    switch (word) {
+      // graphics state
+      case 'q': this.save(); break;
+      case 'Q': this.restore(); break;
+      case 'cm': state.matrix = multiply(state.matrix, [n(0), n(1), n(2), n(3), n(4), n(5)]); break;
+      case 'w': state.lineWidth = Math.abs(n(0)); break;
+      case 'J': state.cap = CAPS[n(0)] ?? 'butt'; break;
+      case 'j': state.join = JOINS[n(0)] ?? 'miter'; break;
+      case 'M': state.miter = n(0); break;
+      case 'd': this.dash(args[0], n(1)); break;
+      case 'gs': this.extended(this.resource('ExtGState', args[0])); break;
+      case 'ri': case 'i': break;
+      // paths
+      case 'm': this.path.moveTo(n(0), n(1)); this.point = [n(0), n(1)]; break;
+      case 'l': this.path.lineTo(n(0), n(1)); this.point = [n(0), n(1)]; break;
+      case 'c': this.path.bezierCurveTo(n(0), n(1), n(2), n(3), n(4), n(5)); this.point = [n(4), n(5)]; break;
+      case 'v': this.path.bezierCurveTo(...this.point, n(0), n(1), n(2), n(3)); this.point = [n(2), n(3)]; break;
+      case 'y': this.path.bezierCurveTo(n(0), n(1), n(2), n(3), n(2), n(3)); this.point = [n(2), n(3)]; break;
+      case 'h': this.path.closePath(); break;
+      case 're': this.path.rect(n(0), n(1), n(2), n(3)); this.point = [n(0), n(1)]; break;
+      case 'S': this.finish(undefined, true); break;
+      case 's': this.path.closePath(); this.finish(undefined, true); break;
+      case 'f': case 'F': this.finish('nonzero', false); break;
+      case 'f*': this.finish('evenodd', false); break;
+      case 'B': this.finish('nonzero', true); break;
+      case 'B*': this.finish('evenodd', true); break;
+      case 'b': this.path.closePath(); this.finish('nonzero', true); break;
+      case 'b*': this.path.closePath(); this.finish('evenodd', true); break;
+      case 'n': this.finish(undefined, false); break;
+      case 'W': this.clip = 'nonzero'; break;
+      case 'W*': this.clip = 'evenodd'; break;
+      // colours
+      case 'g': this.deviceColor('fill', 'DeviceGray', args); break;
+      case 'G': this.deviceColor('stroke', 'DeviceGray', args); break;
+      case 'rg': this.deviceColor('fill', 'DeviceRGB', args); break;
+      case 'RG': this.deviceColor('stroke', 'DeviceRGB', args); break;
+      case 'k': this.deviceColor('fill', 'DeviceCMYK', args); break;
+      case 'K': this.deviceColor('stroke', 'DeviceCMYK', args); break;
+      case 'cs': this.space('fill', args[0]); break;
+      case 'CS': this.space('stroke', args[0]); break;
+      case 'sc': case 'scn': this.color('fill', args); break;
+      case 'SC': case 'SCN': this.color('stroke', args); break;
+      case 'sh': this.shade(args[0]); break;
+      // text
+      case 'BT': this.text = this.line = [1, 0, 0, 1, 0, 0]; this.textClip = undefined; break;
+      case 'ET': this.endText(); break;
+      case 'Tc': state.charSpace = n(0); break;
+      case 'Tw': state.wordSpace = n(0); break;
+      case 'Tz': state.stretch = n(0) / 100; break;
+      case 'TL': state.leading = n(0); break;
+      case 'Ts': state.rise = n(0); break;
+      case 'Tr': state.textMode = n(0); break;
+      case 'Tf': this.font(this.resource('Font', args[0]), n(1)); break;
+      case 'Td': this.nextLine(n(0), n(1)); break;
+      case 'TD': state.leading = -n(1); this.nextLine(n(0), n(1)); break;
+      case 'Tm': this.text = this.line = [n(0), n(1), n(2), n(3), n(4), n(5)]; break;
+      case 'T*': this.nextLine(0, -state.leading); break;
+      case 'Tj': return this.show([args[0] ?? null]);
+      case 'TJ': return this.show(Array.isArray(args[0]) ? args[0] : []);
+      case "'": this.nextLine(0, -state.leading); return this.show([args[0] ?? null]);
+      case '"': state.wordSpace = n(0); state.charSpace = n(1); this.nextLine(0, -state.leading); return this.show([args[2] ?? null]);
+      // pictures and forms
+      case 'Do': return this.object(args[0]);
+      case 'BI': this.inlinePicture(parser); break;
+      // marked content
+      case 'BMC': this.marks.push(false); break;
+      case 'BDC': this.marks.push(this.hides(args)); break;
+      case 'EMC': this.marks.pop(); break;
+      case 'd1': this.colorless = true; break;
+      case 'd0': case 'MP': case 'DP': case 'BX': case 'EX': break;
+      default: break; // Unknown words are ignored, as 7.8.2 asks.
+    }
+    return undefined;
+  }
+
+  private resource(kind: string, key: PdfValue | undefined): PdfValue {
+    return key instanceof Name ? (this.resources.dict(kind)?.get(key.name) ?? null) : null;
+  }
+
+  private hides([tag, properties]: PdfValue[]): boolean {
+    if (!(tag instanceof Name) || tag.name !== 'OC') return false;
+    return !this.visible(properties instanceof Name ? this.resource('Properties', properties) : (properties ?? null));
+  }
+  private get hidden(): boolean {
+    return this.marks.includes(true);
+  }
+
+  private save(): void {
+    if (this.stack.length > 2000) throw new Error('too many saved states');
+    this.stack.push(this.state);
+    this.state = { ...this.state };
+    this.context.save();
+  }
+  private restore(): void {
+    const before = this.stack.pop();
+    if (!before) return;
+    this.state = before;
+    this.context.restore();
+  }
+
+  private dash(list: PdfValue | undefined, start: number): void {
+    const dash = Array.isArray(list) ? list.filter((item): item is number => typeof item === 'number' && item >= 0) : [];
+    this.state.dash = dash.some((item) => item > 0) ? dash : [];
+    this.state.dashStart = start;
+  }
+
+  private extended(value: PdfValue): void {
+    if (!(value instanceof Dict)) return;
+    const { state } = this;
+    state.lineWidth = value.number('LW') ?? state.lineWidth;
+    state.cap = CAPS[value.number('LC') ?? -1] ?? state.cap;
+    state.join = JOINS[value.number('LJ') ?? -1] ?? state.join;
+    state.miter = value.number('ML') ?? state.miter;
+    state.strokeAlpha = value.number('CA') ?? state.strokeAlpha;
+    state.fillAlpha = value.number('ca') ?? state.fillAlpha;
+    const dash = value.array('D');
+    if (dash) this.dash(dash[0], typeof dash[1] === 'number' ? dash[1] : 0);
+    const font = value.array('Font');
+    if (font && typeof font[1] === 'number') this.font(font[0] ?? null, font[1]);
+    const blend = value.get('BM');
+    const names = (Array.isArray(blend) ? blend : [blend]).filter((item): item is Name => item instanceof Name);
+    if (names.length) state.blend = names.map(({ name }) => blendOf(name)).find(Boolean) ?? 'source-over';
+    const mask = value.get('SMask');
+    if (mask instanceof Name) state.mask = undefined;
+    else if (mask instanceof Dict) state.mask = this.softMask(mask);
+  }
+
+  // ---- painting
+
+  /** user space to pixels */
+  private device(): Matrix {
+    return multiply(this.base, this.state.matrix);
+  }
+
+  private deviceColor(kind: 'fill' | 'stroke', space: string, args: PdfValue[]): void {
+    this.space(kind, Name.of(space));
+    this.color(kind, args);
+  }
+
+  private space(kind: 'fill' | 'stroke', value: PdfValue | undefined): void {
+    if (this.colorless) return;
+    const space = makeColorSpace(value ?? null, this.resources, this.job.file.data);
+    this.state[kind] = { space, css: space.name === 'Pattern' ? BLACK.css : css(space, space.initial) };
+  }
+
+  private color(kind: 'fill' | 'stroke', args: PdfValue[]): void {
+    if (this.colorless) return;
+    const { space } = this.state[kind];
+    const values = args.filter((item): item is number => typeof item === 'number');
+    const last = args[args.length - 1];
+    if (last instanceof Name) {
+      const pattern = this.resource('Pattern', last);
+      if (!(pattern instanceof Dict || pattern instanceof Stream)) throw new Error(`the pattern ${last.name} is missing`);
+      const under = space?.base && values.length ? css(space.base, values) : BLACK.css;
+      this.state[kind] = { space, css: under, pattern };
+    } else if (space) this.state[kind] = { space, css: css(space, values) };
+    else this.deviceColor(kind, values.length === 1 ? 'DeviceGray' : values.length === 4 ? 'DeviceCMYK' : 'DeviceRGB', args);
+  }
+
+  private finish(fill: CanvasFillRule | undefined, stroke: boolean): void {
+    const { path } = this;
+    this.path = new Path2D();
+    const matrix = this.device();
+    if (fill && !this.hidden) {
+      this.paint(this.state.fill, this.state.fillAlpha, (context) => {
+        place(context, matrix);
+        context.fill(path, fill);
+      });
+    }
+    if (stroke && !this.hidden) {
+      this.paint(this.state.stroke, this.state.strokeAlpha, (context) => {
+        place(context, matrix);
+        this.pen(context, matrix);
+        context.stroke(path);
+      });
+    }
+    if (this.clip) {
+      place(this.context, matrix);
+      this.context.clip(path, this.clip);
+      this.clip = undefined;
+    }
+  }
+
+  private pen(context: Context, matrix: Matrix): void {
+    const { state } = this;
+    // A line thinner than a pixel is drawn one pixel wide (8.4.3.2 for width 0): form lines must not vanish.
+    const scale = Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])) || 1;
+    context.lineWidth = Math.max(state.lineWidth, 1 / scale);
+    context.lineCap = state.cap;
+    context.lineJoin = state.join;
+    context.miterLimit = Math.max(1, state.miter);
+    context.setLineDash(state.dash);
+    context.lineDashOffset = state.dashStart;
+  }
+
+  /**
+   * One thing painted with the current colour. Where a pattern or a soft mask is
+   * in force the shape goes onto a layer first, takes the pattern, loses what
+   * the mask hides, and is laid onto the page as a whole.
+   */
+  private paint(paint: Paint, alpha: number, draw: (context: Context, color: string) => void): void {
+    const { state, context } = this;
+    if (!paint.pattern && !state.mask) {
+      context.globalAlpha = alpha;
+      context.globalCompositeOperation = state.blend;
+      context.fillStyle = context.strokeStyle = paint.css;
+      draw(context, paint.css);
+      return;
+    }
+    const layer = this.layer();
+    const color = paint.pattern ? BLACK.css : paint.css;
+    layer.fillStyle = layer.strokeStyle = color;
+    draw(layer, color);
+    if (paint.pattern) this.fillPattern(layer, paint);
+    this.lay(layer, alpha);
+  }
+
+  private layer(): Context {
+    return this.job.createCanvas(this.canvas.width, this.canvas.height).getContext('2d') as Context;
+  }
+
+  private lay(layer: Context, alpha: number): void {
+    const { state, context } = this;
+    if (state.mask) {
+      layer.setTransform(1, 0, 0, 1, 0, 0);
+      layer.globalAlpha = 1;
+      layer.globalCompositeOperation = 'destination-in';
+      layer.drawImage(state.mask, 0, 0);
+    }
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.globalAlpha = alpha;
+    context.globalCompositeOperation = state.blend;
+    context.drawImage(layer.canvas, 0, 0);
+  }
+
+  private fillPattern(layer: Context, { pattern, css: color }: Paint): void {
+    const dict = pattern instanceof Stream ? pattern.dict : pattern!;
+    const matrix = multiply(this.home, toMatrix(dict.numbers('Matrix')));
+    layer.globalAlpha = 1;
+    layer.globalCompositeOperation = 'source-in';
+    if (pattern instanceof Stream) this.fillTiles(layer, pattern, matrix, color);
+    else fillShading(layer, this.shading(dict.get('Shading')), matrix, this.job.createCanvas, true);
+  }
+
+  private fillTiles(layer: Context, pattern: Stream, matrix: Matrix, color: string): void {
+    const { dict } = pattern;
+    const box = dict.numbers('BBox');
+    const stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
+    const stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
+    if (!box || !stepX || !stepY) throw new Error('a pattern has no size');
+    const pixels = (step: number, x: number, y: number): number => Math.min(3000, Math.max(1, Math.round(step * Math.hypot(x, y))));
+    const width = pixels(stepX, matrix[0], matrix[1]);
+    const height = pixels(stepY, matrix[2], matrix[3]);
+    const tile = this.job.createCanvas(width, height);
+    const base: Matrix = [width / stepX, 0, 0, height / stepY, (-box[0]! * width) / stepX, (-box[1]! * height) / stepY];
+    // A cell larger than its step reaches into the cells after it.
+    const over = (size: number, step: number): number => Math.min(4, Math.max(0, Math.ceil(size / step - 1.001)));
+    const data = this.job.file.data(pattern);
+    for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
+      for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) {
+        const painter = this.child(tile, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]));
+        if (dict.number('PaintType') === 2) {
+          painter.state.fill = painter.state.stroke = { space: undefined, css: color };
+          painter.colorless = true;
+        }
+        painter.box(box);
+        for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
+      }
+    }
+    const fill = layer.createPattern(tile, 'repeat')!;
+    fill.setTransform(dom(multiply(matrix, invert(base)!)));
+    layer.fillStyle = fill;
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.fillRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  private shading(value: PdfValue): Shading {
+    if (!(value instanceof Dict || value instanceof Stream)) throw new Error('a shading is missing');
+    return makeShading(value, this.resources, this.job.file.data);
+  }
+
+  private shade(key: PdfValue | undefined): void {
+    if (this.hidden) return;
+    const layer = this.layer();
+    fillShading(layer, this.shading(this.resource('Shading', key)), this.device(), this.job.createCanvas, false);
+    this.lay(layer, this.state.fillAlpha);
+  }
+
+  private child(canvas: Canvas, base: Matrix): Painter {
+    if (this.depth >= DEEPEST) throw new Error('forms are nested too deeply');
+    const painter = new Painter(this.job, canvas, base);
+    painter.depth = this.depth + 1;
+    painter.resources = this.resources;
+    return painter;
+  }
+
+  private box(box: number[]): void {
+    const path = new Path2D();
+    path.rect(box[0]!, box[1]!, box[2]! - box[0]!, box[3]! - box[1]!);
+    place(this.context, this.device());
+    this.context.clip(path);
+  }
+
+  // ---- forms and groups
+
+  private object(key: PdfValue | undefined): Generator<void> | undefined {
+    const stream = this.resource('XObject', key);
+    if (!(stream instanceof Stream)) throw new Error('a picture or form is missing');
+    if (this.hidden || (stream.dict.has('OC') && !this.visible(stream.dict.raw('OC')!))) return undefined;
+    if (stream.dict.name('Subtype') === 'Form') return this.form(stream);
+    this.picture(stream);
+    return undefined;
+  }
+
+  *form(stream: Stream, before?: Matrix): Generator<void> {
+    const { dict } = stream;
+    const data = this.job.file.data(stream);
+    const resources = dict.dict('Resources') ?? this.resources;
+    const { state } = this;
+    const matrix = multiply(before ? multiply(state.matrix, before) : state.matrix, toMatrix(dict.numbers('Matrix')));
+    const box = dict.numbers('BBox');
+    const group = dict.dict('Group')?.name('S') === 'Transparency';
+    if (group && (state.fillAlpha < 1 || state.blend !== 'source-over' || state.mask)) {
+      // The group is drawn on its own and then laid onto the page as one thing.
+      const painter = this.child(this.job.createCanvas(this.canvas.width, this.canvas.height), this.base);
+      painter.state = { ...state, matrix, fillAlpha: 1, strokeAlpha: 1, blend: 'source-over', mask: undefined };
+      yield* painter.inside(data, resources, box);
+      this.lay(painter.context, state.fillAlpha);
+      return;
+    }
+    if (this.depth >= DEEPEST) throw new Error('forms are nested too deeply');
+    this.save();
+    const level = this.stack.length;
+    const marks = this.marks.length;
+    this.state.matrix = matrix;
+    this.depth++;
+    try {
+      yield* this.inside(data, resources, box);
+    } finally {
+      this.depth--;
+      while (this.stack.length > level) this.restore();
+      this.restore();
+      this.marks.length = marks;
+    }
+  }
+
+  private *inside(data: Uint8Array, resources: Dict, box: number[] | undefined): Generator<void> {
+    const { home, path, text, line } = this;
+    this.home = this.device();
+    this.path = new Path2D();
+    if (box && box.length >= 4) this.box(box);
+    yield* this.content(data, resources);
+    this.home = home;
+    this.path = path;
+    this.text = text;
+    this.line = line;
+  }
+
+  private softMask(mask: Dict): CanvasImageSource | undefined {
+    const form = mask.stream('G');
+    if (!form) return undefined;
+    const canvas = this.job.createCanvas(this.canvas.width, this.canvas.height);
+    const painter = this.child(canvas, this.base);
+    painter.state.matrix = multiply(this.state.matrix, toMatrix(form.dict.numbers('Matrix')));
+    const luminosity = mask.name('S') !== 'Alpha';
+    if (luminosity) {
+      const space = form.dict.dict('Group')?.get('CS') ?? null;
+      const back = mask.numbers('BC');
+      painter.context.fillStyle = back && space ? css(makeColorSpace(space, this.resources, this.job.file.data), back) : BLACK.css;
+      painter.context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    for (const _ of painter.inside(this.job.file.data(form), form.dict.dict('Resources') ?? this.resources, form.dict.numbers('BBox')));
+    const transfer = mask.get('TR');
+    const curve = transfer === null || transfer instanceof Name ? undefined : makeFunction(transfer, this.job.file.data);
+    if (!luminosity && !curve) return canvas;
+    const levels = Uint8ClampedArray.from({ length: 256 }, (_, i) => (curve ? (curve([i / 255])[0] ?? 0) * 255 : i));
+    const pixels = painter.context.getImageData(0, 0, canvas.width, canvas.height);
+    const { data } = pixels;
+    for (let i = 0; i < data.length; i += 4) data[i + 3] = levels[luminosity ? (data[i]! * 77 + data[i + 1]! * 151 + data[i + 2]! * 28) >> 8 : data[i + 3]!]!;
+    painter.context.putImageData(pixels, 0, 0);
+    return canvas;
+  }
+
+  // ---- pictures
+
+  private picture(stream: Stream): void {
+    const { dict } = stream;
+    const stencil = dict.bool('ImageMask') ?? dict.bool('IM') ?? false;
+    const matrix = multiply(this.device(), [1, 0, 0, -1, 0, 1]);
+    const width = Math.hypot(matrix[0], matrix[1]);
+    const height = Math.hypot(matrix[2], matrix[3]);
+    let pixels: Pixels = stencil ? this.job.pictures.stencil(stream) : this.job.pictures.picture(stream, this.resources);
+    while (pixels.width > width * 2 && pixels.height > height * 2) pixels = halve(pixels);
+    const smooth = (dict.bool('Interpolate') ?? dict.bool('I') ?? false) || width < pixels.width * 3 || height < pixels.height * 3;
+    const canvas = this.job.createCanvas(pixels.width, pixels.height);
+    const context = canvas.getContext('2d') as Context;
+    context.putImageData(new ImageData(pixels.data as ImageDataArray, pixels.width, pixels.height), 0, 0);
+    const paint = stencil ? this.state.fill : BLACK;
+    this.paint(paint, this.state.fillAlpha, (target, color) => {
+      if (stencil) {
+        context.globalCompositeOperation = 'source-in';
+        context.fillStyle = color;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      place(target, matrix);
+      target.imageSmoothingEnabled = smooth;
+      target.imageSmoothingQuality = 'high';
+      target.drawImage(canvas, 0, 0, 1, 1);
+    });
+  }
+
+  private inlinePicture(parser: Parser): void {
+    const dict = new Dict();
+    for (let key = parser.next(); key !== END && !(key instanceof Word); key = parser.next()) if (key instanceof Name) dict.entries.set(key.name, parser.value());
+    const data = skipInlinePicture(parser);
+    const space = dict.raw('CS') ?? dict.raw('ColorSpace');
+    if (space instanceof Name) dict.entries.set('CS', this.resource('ColorSpace', space) ?? Name.of(INLINE_SPACES[space.name] ?? space.name));
+    else if (Array.isArray(space)) dict.entries.set('CS', space.map((item) => (item instanceof Name ? Name.of(INLINE_SPACES[item.name] ?? item.name) : item)));
+    if (!this.hidden) this.picture(new Stream(dict, data));
+  }
+
+  // ---- text
+
+  private font(value: PdfValue, size: number): void {
+    if (!(value instanceof Dict)) throw new Error('a font is missing');
+    let font = this.job.fonts.get(value);
+    if (!font) this.job.fonts.set(value, (font = makeFont(value, this.job.file.data, this.job.report)));
+    this.state.font = font;
+    this.state.fontSize = size;
+  }
+
+  private nextLine(x: number, y: number): void {
+    this.text = this.line = multiply(this.line, [1, 0, 0, 1, x, y]);
+  }
+
+  private *show(items: PdfValue[]): Generator<void> {
+    const { state } = this;
+    const { font, fontSize, stretch } = state;
+    if (!font) throw new Error('text without a font');
+    const placed: Array<{ glyph: Glyph; matrix: Matrix }> = [];
+    const unit = font.type3 ? Math.abs(font.type3.matrix[0]) : 0.001;
+    for (const item of items) {
+      if (typeof item === 'number') {
+        const back = (-item / 1000) * fontSize;
+        this.text = multiply(this.text, font.vertical ? [1, 0, 0, 1, 0, back] : [1, 0, 0, 1, back * stretch, 0]);
+      } else if (item instanceof PdfString) {
+        for (const glyph of font.glyphs(item.bytes)) {
+          const { vertical } = glyph;
+          const start: Matrix = [fontSize * stretch, 0, 0, fontSize, vertical ? (-vertical.x / 1000) * fontSize * stretch : 0, state.rise - (vertical ? (vertical.y / 1000) * fontSize : 0)];
+          placed.push({ glyph, matrix: multiply(this.text, start) });
+          const space = state.charSpace + (glyph.space ? state.wordSpace : 0);
+          this.text = multiply(this.text, vertical ? [1, 0, 0, 1, 0, (vertical.advance / 1000) * fontSize + space] : [1, 0, 0, 1, (glyph.width * unit * fontSize + space) * stretch, 0]);
+        }
+      }
+    }
+    this.listen(placed, fontSize);
+    if (this.hidden) return;
+    if (font.type3) yield* this.showType3(font, placed);
+    else this.showGlyphs(font, placed);
+  }
+
+  /** Collects the text itself: a new line where the pen jumps down, a space where it jumps ahead. */
+  private listen(placed: Array<{ glyph: Glyph; matrix: Matrix }>, size: number): void {
+    const { text } = this.job;
+    for (const { glyph, matrix } of placed) {
+      if (!glyph.text) continue;
+      const [x, y] = apply(this.state.matrix, matrix[4], matrix[5]);
+      const height = Math.abs(size * (this.text[3] || this.text[1] || 1) * (this.state.matrix[3] || this.state.matrix[1] || 1)) || 1;
+      const last = this.lastText;
+      if (last && Math.abs(y - last.y) > height * 0.5) text.push('\n');
+      else if (last && x - last.x > height * 0.18) text.push(' ');
+      text.push(glyph.text);
+      this.lastText = { x: x + (glyph.width / 1000) * height, y, size: height };
+    }
+  }
+
+  private showGlyphs(font: Font, placed: Array<{ glyph: Glyph; matrix: Matrix }>): void {
+    const { state } = this;
+    const mode = state.textMode;
+    const device = this.device();
+    if (mode === 3) return;
+    const outlines = font.program && placed.map(({ glyph, matrix }) => ({ path: this.outline(font.program!, glyph.gid ?? 0), matrix: multiply(matrix, font.program!.matrix as Matrix) }));
+    if (mode % 4 === 0 || mode % 4 === 2) {
+      this.paint(state.fill, state.fillAlpha, (context) => {
+        if (outlines) {
+          for (const { path, matrix } of outlines) {
+            place(context, multiply(device, matrix));
+            context.fill(path);
+          }
+        } else for (const { glyph, matrix } of placed) this.systemGlyph(context, font, glyph, multiply(device, matrix), 'fill');
+      });
+    }
+    if (mode % 4 === 1 || mode % 4 === 2) {
+      this.paint(state.stroke, state.strokeAlpha, (context) => {
+        place(context, device);
+        this.pen(context, device);
+        if (outlines) {
+          const all = new Path2D();
+          for (const { path, matrix } of outlines) all.addPath(path, dom(matrix));
+          context.stroke(all);
+        } else for (const { glyph, matrix } of placed) this.systemGlyph(context, font, glyph, multiply(device, matrix), 'stroke');
+      });
+    }
+    if (mode >= 4) {
+      this.textClip ??= new Path2D();
+      if (outlines) for (const { path, matrix } of outlines) this.textClip.addPath(path, dom(multiply(device, matrix)));
+      else this.job.report(`text of the font ${font.name}, which isn't in the file, is used as a mask`);
+    }
+  }
+
+  private endText(): void {
+    if (!this.textClip) return;
+    this.context.setTransform(1, 0, 0, 1, 0, 0);
+    this.context.clip(this.textClip);
+    this.textClip = undefined;
+  }
+
+  private outline(program: FontProgram, gid: number): Path2D {
+    let glyphs = this.job.glyphs.get(program);
+    if (!glyphs) this.job.glyphs.set(program, (glyphs = new Map()));
+    let path = glyphs.get(gid);
+    if (!path) glyphs.set(gid, (path = toPath(program.outline(gid))));
+    return path;
+  }
+
+  private systemGlyph(context: Context, { system }: Font, glyph: Glyph, matrix: Matrix, how: 'fill' | 'stroke'): void {
+    if (!glyph.text || glyph.text === ' ') return;
+    context.font = `${system.italic ? 'italic ' : ''}${system.bold ? 'bold ' : ''}${EM}px ${system.family}`;
+    // The file's own width counts: the letters are narrowed or widened to it.
+    const wanted = (glyph.width / 1000) * EM;
+    const actual = context.measureText(glyph.text).width;
+    const fit = wanted > 0 && actual > 0 ? wanted / actual : 1;
+    place(context, multiply(matrix, [fit / EM, 0, 0, -1 / EM, 0, 0]));
+    if (how === 'fill') context.fillText(glyph.text, 0, 0);
+    else {
+      context.lineWidth = (this.state.lineWidth * EM) / (this.state.fontSize || 1);
+      context.strokeText(glyph.text, 0, 0);
+    }
+  }
+
+  private *showType3(font: Font, placed: Array<{ glyph: Glyph; matrix: Matrix }>): Generator<void> {
+    if (this.state.textMode === 3) return;
+    for (const { glyph, matrix } of placed) {
+      if (!glyph.proc) continue;
+      if (this.depth >= DEEPEST) throw new Error('glyphs are nested too deeply');
+      const { colorless } = this;
+      this.save();
+      const level = this.stack.length;
+      this.state.matrix = multiply(multiply(this.state.matrix, matrix), font.type3!.matrix);
+      this.state.stroke = this.state.fill;
+      this.depth++;
+      try {
+        yield* this.inside(this.job.file.data(glyph.proc), font.type3!.resources ?? this.resources, undefined);
+      } finally {
+        this.depth--;
+        while (this.stack.length > level) this.restore();
+        this.restore();
+        this.colorless = colorless;
+      }
+    }
+  }
+}
+
+const INLINE_SPACES: Record<string, string> = { G: 'DeviceGray', RGB: 'DeviceRGB', CMYK: 'DeviceCMYK', I: 'Indexed' };
+
+const place = (context: Context, [a, b, c, d, e, f]: Matrix): void => context.setTransform(a, b, c, d, e, f);
+const dom = ([a, b, c, d, e, f]: Matrix): DOMMatrix => new DOMMatrix([a, b, c, d, e, f]);
+
+function css(space: ColorSpace, values: readonly number[]): string {
+  const full = space.initial.map((initial, i) => values[i] ?? initial);
+  return `#${space.rgb(full).map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function toPath(outline: readonly number[]): Path2D {
+  const path = new Path2D();
+  for (let i = 0; i < outline.length;) {
+    switch (outline[i]) {
+      case 0: path.moveTo(outline[i + 1]!, outline[i + 2]!); i += 3; break;
+      case 1: path.lineTo(outline[i + 1]!, outline[i + 2]!); i += 3; break;
+      case 2: path.bezierCurveTo(outline[i + 1]!, outline[i + 2]!, outline[i + 3]!, outline[i + 4]!, outline[i + 5]!, outline[i + 6]!); i += 7; break;
+      default: path.closePath(); i += 1;
+    }
+  }
+  return path;
+}
