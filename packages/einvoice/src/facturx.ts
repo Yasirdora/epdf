@@ -14,13 +14,54 @@ export const FACTURX_FILENAME = 'factur-x.xml';
 export const FACTURX_VERSION = '1.0';
 export const FACTURX_CONFORMANCE = 'EN 16931';
 
-/** The four required Factur-X XMP extension properties. */
+const FX_PROPERTIES: ReadonlyArray<[name: string, description: string]> = [
+  ['DocumentFileName', 'The name of the embedded XML document'],
+  ['DocumentType', 'The type of the hybrid document in capital letters, e.g. INVOICE or ORDER'],
+  ['Version', 'The actual version of the standard applying to the embedded XML document'],
+  ['ConformanceLevel', 'The conformance level of the embedded XML document'],
+];
+
+/**
+ * The PDF/A extension schema that declares the fx: properties. PDF/A-3
+ * (ISO 19005-3, 6.6.2.3) allows a property outside the predefined XMP
+ * schemas only when the same packet describes it this way; without the
+ * description the file is not PDF/A, whatever its pdfaid says.
+ */
+function facturXExtensionSchema(): string {
+  const properties = FX_PROPERTIES.map(
+    ([name, description]) =>
+      `<rdf:li rdf:parseType="Resource">` +
+      `<pdfaProperty:name>${name}</pdfaProperty:name>` +
+      `<pdfaProperty:valueType>Text</pdfaProperty:valueType>` +
+      `<pdfaProperty:category>external</pdfaProperty:category>` +
+      `<pdfaProperty:description>${description}</pdfaProperty:description>` +
+      `</rdf:li>`,
+  ).join('');
+  return (
+    `<pdfaExtension:schemas xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" ` +
+    `xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" ` +
+    `xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">` +
+    `<rdf:Bag><rdf:li rdf:parseType="Resource">` +
+    `<pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema>` +
+    `<pdfaSchema:namespaceURI>${FX_NS}</pdfaSchema:namespaceURI>` +
+    `<pdfaSchema:prefix>fx</pdfaSchema:prefix>` +
+    `<pdfaSchema:property><rdf:Seq>${properties}</rdf:Seq></pdfaSchema:property>` +
+    `</rdf:li></rdf:Bag>` +
+    `</pdfaExtension:schemas>`
+  );
+}
+
+/**
+ * The Factur-X XMP: the four required fx: properties, then the PDF/A
+ * extension schema that declares them.
+ */
 export function facturXXmpFragments(): string[] {
   return [
     `<fx:DocumentType xmlns:fx="${FX_NS}">INVOICE</fx:DocumentType>`,
     `<fx:DocumentFileName xmlns:fx="${FX_NS}">${FACTURX_FILENAME}</fx:DocumentFileName>`,
     `<fx:Version xmlns:fx="${FX_NS}">${FACTURX_VERSION}</fx:Version>`,
     `<fx:ConformanceLevel xmlns:fx="${FX_NS}">${FACTURX_CONFORMANCE}</fx:ConformanceLevel>`,
+    facturXExtensionSchema(),
   ];
 }
 
