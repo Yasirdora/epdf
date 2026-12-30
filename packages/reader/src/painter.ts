@@ -2,7 +2,7 @@
  * Carries out the operators of a page's content (ISO 32000-2, 8 and 9) on a
  * canvas. Whatever can't be drawn is reported, never left out in silence.
  */
-import { makeColorSpace, type ColorSpace } from './color.js';
+import { guessedColorSpace, makeColorSpace, type ColorSpace } from './color.js';
 import type { PdfFile } from './file.js';
 import { makeFont, type Font, type Glyph, type Report } from './font.js';
 import type { FontProgram } from './fonts/index.js';
@@ -268,8 +268,14 @@ export class Painter {
 
   private space(kind: 'fill' | 'stroke', value: PdfValue | undefined): void {
     if (this.colorless) return;
-    const space = makeColorSpace(value ?? null, this.resources, this.job.file.data);
-    this.state[kind] = { space, css: space.name === 'Pattern' ? BLACK.css : css(space, space.initial) };
+    try {
+      const space = makeColorSpace(value ?? null, this.resources, this.job.file.data);
+      this.state[kind] = { space, css: space.name === 'Pattern' ? BLACK.css : css(space, space.initial) };
+    } catch (error) {
+      const own = value instanceof Name ? this.resources.dict('ColorSpace')?.value(value.name) : undefined;
+      this.state[kind] = { space: guessedColorSpace(own ?? null), css: BLACK.css };
+      throw error;
+    }
   }
 
   private color(kind: 'fill' | 'stroke', args: PdfValue[]): void {
@@ -592,7 +598,7 @@ export class Painter {
     // A mask that paints nothing at all would hide everything; every reader takes it for a mistake.
     if (luminosity && !DRAWS.test(latin1(data))) return undefined;
     if (luminosity) {
-      const space = form.dict.dict('Group')?.get('CS') ?? null;
+      const space = form.dict.dict('Group')?.value('CS') ?? null;
       const back = mask.numbers('BC');
       painter.context.fillStyle = back && space ? css(makeColorSpace(space, this.resources, this.job.file.data), back) : BLACK.css;
       painter.context.fillRect(0, 0, canvas.width, canvas.height);
@@ -828,7 +834,7 @@ const place = (context: Context, [a, b, c, d, e, f]: Matrix): void => context.se
 const dom = ([a, b, c, d, e, f]: Matrix): DOMMatrix => new DOMMatrix([a, b, c, d, e, f]);
 
 function css(space: ColorSpace, values: readonly number[]): string {
-  const full = space.initial.map((initial, i) => values[i] ?? initial);
+  const full = space.name === 'Unknown' ? values : space.initial.map((initial, i) => values[i] ?? initial);
   return `#${space.rgb(full).map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('')}`;
 }
 

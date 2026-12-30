@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
-import { makeColorSpace } from '../../src/color.js';
+import { guessedColorSpace, makeColorSpace } from '../../src/color.js';
+import { PdfFile } from '../../src/file.js';
+import { pdf } from '../helpers/pdf.js';
 import { PdfString, Stream, type PdfValue } from '../../src/objects.js';
 import { dict, exponential, name, program, read } from './helpers.js';
 
@@ -137,4 +139,29 @@ it('rejects missing and recursive spaces and invalid parameters', () => {
   const space = color(name('DeviceGray'));
   expect(() => space.fill(Uint8Array.of(4), 2, undefined, new Uint8ClampedArray(4))).toThrow(/^color:/);
   expect(() => space.decode(100)).toThrow(/not supported/);
+});
+
+it('follows references inside a spot colour\'s alternate', () => {
+  // [/Separation /Black 6 0 R 8 0 R] with 6 0 obj [/ICCBased 7 0 R], as Acrobat writes it.
+  const file = new PdfFile(pdf({ replace: {
+    3: '<< /Type /Page /Parent 2 0 R /Resources << /ColorSpace << /Cs8 5 0 R >> >> >>',
+    5: '[/Separation /Black 6 0 R 8 0 R]',
+    6: '[/ICCBased 7 0 R]',
+    7: '<< /N 3 /Alternate /DeviceRGB /Length 0 >>\nstream\n\nendstream',
+    8: '<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 0] /N 1 >>',
+  } }));
+  const resources = file.pages[0]!.resources;
+  const black = makeColorSpace(name('Cs8'), resources, file.data);
+  expect(black.rgb([1])).toEqual([0, 0, 0]);
+  expect(black.rgb([0])).toEqual([255, 255, 255]);
+});
+
+it('guesses an unreadable colour so that full ink stays dark', () => {
+  const spot = guessedColorSpace([name('Separation'), name('Black'), null, null]);
+  expect(spot.rgb([1])).toEqual([0, 0, 0]);
+  expect(spot.rgb([0])).toEqual([255, 255, 255]);
+  const other = guessedColorSpace([name('ICCBased'), null]);
+  expect(other.rgb([1, 0, 0])).toEqual([255, 0, 0]);
+  expect(other.rgb([])).toEqual([0, 0, 0]);
+  expect(other.rgb([1, 1])).toEqual([0, 0, 0]);
 });

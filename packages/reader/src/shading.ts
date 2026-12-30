@@ -30,7 +30,7 @@ function entry(d: Dict, key: string, limit: number): PdfValue {
   const value = d.get(key);
   if (!Array.isArray(value)) return value;
   if (value.length > limit) fail('oversized ' + key);
-  return d.array(key)!;
+  return d.value(key);
 }
 
 function numbers(d: Dict, key: string, length: number, fallback?: number[]): number[] {

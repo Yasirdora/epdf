@@ -314,7 +314,24 @@ function spot(name: string, args: PdfValue[], resolve: Resolve, read: ReadStream
 function checkedArray(d: Dict, key: string): PdfValue[] {
   const raw = d.get(key);
   if (!Array.isArray(raw) || raw.length > 5) fail('invalid colour space array');
-  return d.array(key)!;
+  // Lists inside the list have references of their own: a spot colour's alternate, for one.
+  return d.value(key) as PdfValue[];
+}
+
+/**
+ * Stands in for a colour space that can't be read, so that text set in it stays visible.
+ * What is known is the direction: more of a spot colour is more ink, more of anything else follows the number of its components.
+ */
+export function guessedColorSpace(value: PdfValue): ColorSpace {
+  const family = Array.isArray(value) ? value[0] : value;
+  const ink = family instanceof Name && (family.name === 'Separation' || family.name === 'DeviceN');
+  const rgb = (values: readonly number[]): RGB => {
+    if (!values.length) return [0, 0, 0];
+    if (ink) return gray(1 - clamp(Math.max(...values)));
+    const known = values.length === 1 ? 'DeviceGray' : values.length === 3 ? 'DeviceRGB' : values.length === 4 ? 'DeviceCMYK' : undefined;
+    return known ? device(known).rgb(values.map((v) => clamp(v))) : [0, 0, 0];
+  };
+  return { ...space('Unknown', [], rgb), rgb };
 }
 
 export function makeColorSpace(value: PdfValue, resources: Dict | undefined, read: ReadStream): ColorSpace {
