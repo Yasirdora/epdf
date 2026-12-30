@@ -348,11 +348,11 @@ export function makeFunction(value: PdfValue, read: ReadStream): PdfFunction {
       default: fail('function type not supported');
     }
     return inputs => {
-      if (inputs.length * 2 !== domain.length) fail('wrong input count');
       const args: number[] = [];
-      for (let i = 0; i < inputs.length; i++) {
-        if (!Number.isFinite(inputs[i])) fail('invalid input');
-        args.push(clip(inputs[i]!, domain, i));
+      for (let i = 0; 2 * i < domain.length; i++) {
+        const input = i < inputs.length ? inputs[i]! : domain[2 * i]!;
+        if (!Number.isFinite(input)) fail('invalid input');
+        args.push(clip(input, domain, i));
       }
       const values = fn(args);
       if (range && values.length * 2 !== range.length) fail('wrong output count');

@@ -95,6 +95,12 @@ it('uses the sample maximum for Indexed Decode and clips to hival after rounding
   expect([...out]).toEqual([255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]);
 });
 
+it('takes the colours a short palette lacks as black', () => {
+  const space = color([name('Indexed'), name('DeviceRGB'), 255, new PdfString(Uint8Array.of(255, 0, 0, 9))]);
+  expect(space.rgb([0])).toEqual([255, 0, 0]);
+  expect(space.rgb([200])).toEqual([0, 0, 0]);
+});
+
 it('scales lookup stream bytes into the base component ranges', () => {
   const base = [name('Lab'), dict({ WhitePoint: d50, Range: [-128, 127, -128, 127] })];
   const lookup = new Stream(dict({}), Uint8Array.of(255, 128, 128));
@@ -126,7 +132,7 @@ it('rejects missing and recursive spaces and invalid parameters', () => {
   const resources = dict({ ColorSpace: dict({ A: name('B'), B: name('A') }) });
   expect(() => makeColorSpace(name('A'), resources, read)).toThrow(/^color:/);
   expect(() => color(name('Missing'))).toThrow(/^color:/);
-  expect(() => color([name('Indexed'), name('RGB'), 255, new PdfString(Uint8Array.of(1))])).toThrow(/^color:/);
+  expect(() => color([name('Indexed'), name('RGB'), -1, new PdfString(Uint8Array.of(1))])).toThrow(/^color:/);
   expect(() => color([name('Lab'), dict({ WhitePoint: [0, 1, 0] })])).toThrow(/^color:/);
   const space = color(name('DeviceGray'));
   expect(() => space.fill(Uint8Array.of(4), 2, undefined, new Uint8ClampedArray(4))).toThrow(/^color:/);

@@ -1,4 +1,5 @@
 import { Dict, Name } from './objects.js';
+import { inflate } from './inflate.js';
 import { decryptCbc } from './crypt/aes.js';
 import { objectKey, openLegacy } from './crypt/legacy.js';
 import { openModern } from './crypt/modern.js';
@@ -32,7 +33,14 @@ function unsupported(feature: string): never {
 
 function entry(dict: Dict, name: string, length: number): Uint8Array {
   const bytes = dict.string(name)?.bytes;
-  if (!bytes || bytes.length !== length) invalid(name);
+  if (!bytes) invalid(name);
+  if (name === 'O' || name === 'U') {
+    // Some writers store a whole padded buffer. Only the first half of U
+    // participates in authentication for revisions 3 and 4.
+    if (bytes.length >= length) return bytes.subarray(0, length);
+    if (name === 'U' && length === 32 && dict.number('R') !== 2 && bytes.length >= 16) return bytes;
+  }
+  if (bytes.length !== length) invalid(name);
   return bytes;
 }
 
@@ -91,7 +99,9 @@ function filters(dict: Dict, version: number, length: number) {
     if (name === undefined || name === streamName) return streams;
     return name === embeddedName ? embedded : resolve(name);
   }
-  return { strings, stream } as const;
+  const deferred = strings === 'None' && streams === 'None' && embedded !== 'None'
+    && cf?.dict(embeddedName)?.name('AuthEvent') === 'EFOpen';
+  return { strings, stream, deferred } as const;
 }
 
 function decrypt(method: Method, file: Uint8Array, bytes: Uint8Array, num: number, gen: number): Uint8Array {
@@ -145,23 +155,74 @@ function credentials(encrypt: Dict, info: ReturnType<typeof settings>, firstId: 
   return (password: string) => openLegacy(legacy, password);
 }
 
+// Some Acrobat files extend a short V4 key with zeroes after authentication.
+// Keep the standard key unless the alternative yields a checked zlib stream
+// or a substantial run of printable PDF content containing an operator.
+function recognizable(bytes: Uint8Array): boolean {
+  if (bytes.length < 8) return false;
+  if ((bytes[0]! & 15) === 8 && (bytes[0]! * 256 + bytes[1]!) % 31 === 0) {
+    let data: Uint8Array;
+    try {
+      data = inflate(bytes, 2, 1 << 20);
+    } catch {
+      return false;
+    }
+    let a = 1, b = 0;
+    for (const byte of data) {
+      a = (a + byte) % 65521;
+      b = (b + a) % 65521;
+    }
+    return data.length > 0 && b * 65536 + a === new DataView(bytes.buffer, bytes.byteOffset).getUint32(bytes.length - 4);
+  }
+  if (bytes.length < 24) return false;
+  let text = '';
+  for (const byte of bytes.subarray(0, 256)) {
+    if ((byte < 32 || byte > 126) && byte !== 9 && byte !== 10 && byte !== 13) return false;
+    text += String.fromCharCode(byte);
+  }
+  return /\s(?:Do|BT|ET|cm|BMC|EMC|Tf|Tj|re)\s/.test(text);
+}
+
 /** Throws PasswordNeeded when neither the supplied nor the empty password fits. */
 export function openCrypt(encrypt: Dict, firstId: Uint8Array, password = ''): Decryptor {
   const info = settings(encrypt);
   const methods = filters(encrypt, info.version, info.length);
   const authenticate = credentials(encrypt, info, firstId);
   const result = authenticate(password) ?? (password ? authenticate('') : undefined);
-  if (!result) throw new PasswordNeeded();
-  const { key, owner } = result;
+  if (!result && !('deferred' in methods && methods.deferred)) throw new PasswordNeeded();
+  let key = result?.key;
+  let probe = info.version === 4 && info.length < 16;
+  function read(method: Method, bytes: Uint8Array, num: number, gen: number, stream: boolean) {
+    if (method === 'None') return bytes;
+    if (!key) throw new PasswordNeeded();
+    // Some writers omit the padding block for an empty AES stream.
+    if (stream && method !== 'V2' && bytes.length === 16) return new Uint8Array();
+    if (probe && stream && method === 'V2' && bytes.length >= 8 && bytes.length <= 65536) {
+      const plain = decrypt(method, key, bytes, num, gen);
+      if (recognizable(plain)) probe = false;
+      else {
+        const padded = new Uint8Array(16);
+        padded.set(key);
+        const other = decrypt(method, padded, bytes, num, gen);
+        if (recognizable(other)) {
+          key = padded;
+          probe = false;
+          return other;
+        }
+      }
+      return plain;
+    }
+    return decrypt(method, key, bytes, num, gen);
+  }
   return {
-    owner,
+    owner: result?.owner ?? false,
     permissions: info.permissions,
     encryptMetadata: info.encryptMetadata,
     string(bytes, num, gen) {
-      return decrypt(methods.strings, key, bytes, num, gen);
+      return read(methods.strings, bytes, num, gen, false);
     },
     stream(bytes, num, gen, cryptFilter) {
-      return decrypt(methods.stream(cryptFilter), key, bytes, num, gen);
+      return read(methods.stream(cryptFilter), bytes, num, gen, true);
     },
   };
 }
