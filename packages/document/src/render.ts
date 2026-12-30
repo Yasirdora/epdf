@@ -53,9 +53,12 @@ export function renderPages(
   // but never drawn adds nothing to the file.
   for (const a of opts.attachments ?? []) doc.attach(a.name, a.data, a.opts);
 
-  const total = pages.length;
+  // A PDF needs at least one page (ISO 32000-1 §7.7.3): a viewer refuses a
+  // file with none. A document with no content is one blank page.
+  const laidOut: PageLayout[] = pages.length ? pages : [{ index: 1, placements: [], notes: [] }];
+  const total = laidOut.length;
   const outline = new OutlineBuilder();
-  for (const layout of pages) {
+  for (const layout of laidOut) {
     const page = doc.addPage(geom.pageWidth, geom.pageHeight);
     const ctx: FurnitureContext = { page: layout.index, pages: total, font: (name) => fonts.resolve(name).ref };
     opts.header?.(page, ctx);
