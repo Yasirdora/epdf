@@ -293,6 +293,12 @@ class CharString {
         }
         return true;
       } else {
+        // Some Type 1 spaces end with 0 0 <reserved> endchar after hsbw.
+        if (this.code.type1 && op === 15 && v.length === 2 && v[0] === 0 && v[1] === 0
+            && input.left === 1 && input.bytes[input.pos] === 14) {
+          v.length = 0;
+          continue;
+        }
         if (this.code.type1 && op > 14 && op !== 21 && op !== 22 && op < 30) {
           unsupported('Type 1 operator ' + op);
         }

@@ -9,7 +9,7 @@ import { check, long, Reader, slice, unsupported, word } from './reader.js';
 const empty = new Uint8Array();
 
 function directory(bytes: Uint8Array, start: number) {
-  const tables = new Map<string, Uint8Array>();
+  const entries = new Map<string, { offset: number; length: number }>();
   const count = word(bytes, start + 4);
   check(count <= 4096 && start + 12 + count * 16 <= bytes.length, 'bad table directory');
   for (let i = 0; i < count; i++) {
@@ -17,9 +17,25 @@ function directory(bytes: Uint8Array, start: number) {
     const tag = String.fromCharCode(...bytes.subarray(pos, pos + 4));
     const offset = long(bytes, pos + 8);
     const length = long(bytes, pos + 12);
-    if (offset + length <= bytes.length) tables.set(tag, slice(bytes, offset, length));
+    entries.set(tag, { offset, length });
   }
-  return tables;
+  // A byte lost inside glyf moves every following table. Require both
+  // the head magic and the maxp version at the displaced positions.
+  const head = entries.get('head');
+  const maxp = entries.get('maxp');
+  const data = entries.get('glyf');
+  const end = data ? data.offset + data.length : 0;
+  const shifted = !!(end && head && maxp && head.length >= 16 && maxp.length >= 6
+    && head.offset >= end && maxp.offset >= end && head.offset + 15 <= bytes.length
+    && maxp.offset + 3 <= bytes.length && long(bytes, head.offset + 11) === 0x5f0f3cf5
+    && long(bytes, maxp.offset - 1) === 0x10000);
+  const tables = new Map<string, Uint8Array>();
+  for (const [tag, entry] of entries) {
+    const offset = shifted && entry.offset >= end ? entry.offset - 1 : entry.offset;
+    const length = shifted && tag === 'glyf' ? entry.length - 1 : entry.length;
+    if (length >= 0 && offset + length <= bytes.length) tables.set(tag, slice(bytes, offset, length));
+  }
+  return { tables, shifted };
 }
 
 function postNames(post: Uint8Array) {
@@ -57,7 +73,7 @@ export function readSfnt(bytes: Uint8Array): FontProgram {
     start = long(bytes, 12);
   }
   const version = long(bytes, start);
-  const tables = directory(bytes, start);
+  const { tables, shifted } = directory(bytes, start);
   const width = widths(tables.get('hhea') ?? empty, tables.get('hmtx') ?? empty);
   const mapping = tables.get('cmap') ?? empty;
   if (version === 0x4f54544f) {
@@ -77,13 +93,17 @@ export function readSfnt(bytes: Uint8Array): FontProgram {
   const loca = tables.get('loca');
   check(head && maxp && data && loca, 'missing TrueType table');
   const units = word(head, 18);
-  const format = word(head, 50);
+  let format = word(head, 50);
   const glyphCount = word(maxp, 4);
+  // Byte-swapped indexToLocFormat, confirmed by the long loca sentinel.
+  if (format === 256 && loca.length === 4 * (glyphCount + 1) && long(loca, glyphCount * 4) === data.length) {
+    format = 1;
+  }
   check(units && glyphCount && format <= 1, 'bad TrueType header');
   const font = program({
     kind: 'truetype', glyphCount, matrix: [1 / units, 0, 0, 1 / units, 0, 0],
     nameOf: postNames(tables.get('post') ?? empty),
-    ...glyf(data, loca, format === 1, glyphCount, width),
+    ...glyf(data, loca, format === 1, glyphCount, width, shifted),
   });
   return { ...font, ...cmap(mapping, glyphCount) };
 }

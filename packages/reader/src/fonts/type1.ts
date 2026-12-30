@@ -10,12 +10,16 @@ function unpack(bytes: Uint8Array): Uint8Array {
   const input = new Reader(bytes);
   const out = new Uint8Array(bytes.length);
   let size = 0;
+  let binary = false;
   while (input.left) {
     check(input.byte() === 128, 'bad PFB segment');
     const kind = input.byte();
     if (kind === 3) break;
     check(kind === 1 || kind === 2, 'bad PFB segment type');
     const length = input.byte() + input.byte() * 256 + input.byte() * 65536 + input.byte() * 16777216;
+    // PDF writers sometimes strip the ASCII padding but leave its PFB header.
+    if (binary && kind === 1 && (!length || length > input.left)) break;
+    binary = kind === 2;
     out.set(input.take(length), size);
     size += length;
   }
@@ -185,6 +189,8 @@ class Type1Data {
         section = 'chars';
       } else if (token === '/Subrs') {
         section = 'subrs';
+      } else if (section === 'subrs' && (token === 'def' || token === 'ND' || token === 'end')) {
+        section = 'dict';
       } else if (section === 'subrs' && token === 'dup') {
         const index = input.number();
         check(valid(index, 65536), 'bad Type 1 Subr number');

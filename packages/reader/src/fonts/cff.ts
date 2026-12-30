@@ -32,10 +32,15 @@ function real(input: Reader): number {
   let digits = '';
   while (digits.length < 64) {
     const pair = input.byte();
+    // Some broken hint operands use FC inside a real. Keep scanning to
+    // its terminator, but never use the resulting value for geometry.
+    if (pair === 0xfc) {
+      digits += '?';
+      continue;
+    }
     for (const digit of [pair >>> 4, pair & 15]) {
       if (digit === 15) {
-        check(digits && Number.isFinite(Number(digits)), 'invalid CFF real');
-        return Number(digits);
+        return digits ? Number(digits) : NaN;
       }
       check(digit !== 13);
       digits += digit < 10 ? String(digit) : digit === 10 ? '.' : digit === 11 ? 'e' : digit === 12 ? 'e-' : '-';
@@ -53,7 +58,9 @@ function dictionary(bytes: Uint8Array): Dict {
   while (input.left) {
     const op = input.byte();
     if (op <= 21) {
-      dict.set(op === 12 ? 1200 + input.byte() : op, values);
+      const key = op === 12 ? 1200 + input.byte() : op;
+      if (values.every(Number.isFinite)) dict.set(key, values);
+      else check(key === 1203 || key === 1204 || key === 6 || key === 1209, 'invalid CFF real');
       values = [];
     } else if (op === 28) values.push(input.int16());
     else if (op === 29) values.push(input.int32());
@@ -141,7 +148,8 @@ function fdSelect(input: Reader, count: number): Uint8Array {
   const ranges = input.uint16();
   const selected = new Uint8Array(count);
   let start = input.uint16();
-  check(start === 0);
+  // A range beginning at glyph one leaves only .notdef in the default FD.
+  check(start === 0 || start === 1);
   for (let i = 0; i < ranges; i++) {
     const index = input.byte();
     const end = input.uint16();

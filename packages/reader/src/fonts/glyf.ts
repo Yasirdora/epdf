@@ -153,12 +153,27 @@ function contour(path: Outline, points: Point[], begin: number, end: number): vo
 }
 
 export function glyf(data: Uint8Array, loca: Uint8Array, wide: boolean, count: number,
-  width: (gid: number) => number | undefined) {
+  width: (gid: number) => number | undefined, shifted = false) {
   const offset = (i: number) => wide ? long(loca, 4 * i) : 2 * word(loca, 2 * i);
   function glyph(gid: number): Reader {
     check(valid(gid, count));
     const at = offset(gid);
-    return new Reader(slice(data, at, offset(gid + 1) - at));
+    const length = offset(gid + 1) - at;
+    if (!shifted || !length) return new Reader(slice(data, at, length));
+    // The loss may be before or after this glyph. Accept only one
+    // plausible header and check the decoded points against its bounds.
+    const plausible = (pos: number) => {
+      if (pos < 0 || length < 10 || pos + length > data.length) return false;
+      const input = new Reader(data, pos);
+      const contours = input.int16();
+      const x = input.int16();
+      const y = input.int16();
+      return contours >= -1 && contours !== 0 && contours * 2 + 10 <= length
+        && x <= input.int16() && y <= input.int16();
+    };
+    const before = plausible(at);
+    check(before !== plausible(at - 1));
+    return new Reader(slice(data, before ? at : at - 1, length));
   }
 
   function load(gid: number, depth: number, budget: Budget): Point[] {
@@ -168,7 +183,21 @@ export function glyf(data: Uint8Array, loca: Uint8Array, wide: boolean, count: n
     const contours = input.int16();
     input.take(8);
     if (!contours) return [];
-    if (contours > 0) return simple(input, contours, budget);
+    if (contours > 0) {
+      const points = simple(input, contours, budget);
+      if (shifted) {
+        const box = new Reader(input.bytes, 2);
+        let left = Infinity, bottom = Infinity, right = -Infinity, top = -Infinity;
+        for (const point of points) {
+          left = Math.min(left, point.x);
+          bottom = Math.min(bottom, point.y);
+          right = Math.max(right, point.x);
+          top = Math.max(top, point.y);
+        }
+        check(left === box.int16() && bottom === box.int16() && right === box.int16() && top === box.int16());
+      }
+      return points;
+    }
     const result: Point[] = [];
     for (const part of components(input)) {
       attach(result, load(part.gid, depth + 1, budget), part);
