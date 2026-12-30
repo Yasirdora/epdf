@@ -7,7 +7,12 @@ const parse = (s: string) => CMap.parse(bytes(s), () => undefined);
 it('matches every byte of a variable length code space', () => {
   const map = parse('2 begincodespacerange <00> <7f> <8140> <82fe> endcodespacerange');
   expect(map.read(Uint8Array.of(0x81, 0x41), 0)).toEqual({ code: 0x8141, length: 2 });
-  expect(map.read(Uint8Array.of(0x82, 1), 0).length).toBe(1);
+  expect(map.read(Uint8Array.of(0x82, 0x41), 0)).toEqual({ code: 0x8241, length: 2 });
+});
+
+it('takes a code that starts well and goes wrong as one unknown code of full length', () => {
+  const map = parse('2 begincodespacerange <00> <7f> <8140> <82fe> endcodespacerange');
+  expect(map.read(Uint8Array.of(0x82, 1), 0)).toEqual({ code: -1, length: 2 });
 });
 
 it('reads vertical CIDs from ranges and single mappings', () => {
@@ -22,5 +27,5 @@ it('decodes single, consecutive and explicit UTF-16 destinations', () => {
 });
 
 it('consumes the last byte of a truncated identity code', () => {
-  expect(CMap.identity(false).read(Uint8Array.of(7), 0)).toEqual({ code: 7, length: 1 });
+  expect(CMap.identity(false).read(Uint8Array.of(7), 0)).toEqual({ code: -1, length: 1 });
 });

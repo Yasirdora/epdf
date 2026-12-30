@@ -143,8 +143,9 @@ export class Update {
 
   private xrefTable(parts: Output, trailer: Dict, rows: Map<number, Row>): void {
     const at = parts.size - this.file.shift;
+    // The head of the free list belongs into every table; strict readers look for it.
+    rows.set(0, [0, 0, 65535]);
     parts.text('xref\n');
-    if (this.file.repaired) rows.set(0, [0, 0, 65535]);
     for (const [first, run] of runs(rows)) {
       parts.text(`${first} ${run.length}\n`);
       for (const [type, offset, gen] of run) parts.text(`${String(offset).padStart(10, '0')} ${String(gen).padStart(5, '0')} ${type ? 'n' : 'f'} \n`);
