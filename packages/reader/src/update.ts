@@ -53,7 +53,7 @@ export class Update {
     }
     const resources = copy(this.file.resolve(state.dict.raw('Resources') ?? null) ?? page.resources ?? null);
     if (!resources.entries.size && page.resources) for (const [key, value] of page.resources.entries) resources.entries.set(key, value);
-    const forms = copy(resources.get('XObject'));
+    const forms = copy(this.file.resolve(resources.raw('XObject')));
     let name = `ePDF${forms.entries.size + 1}`;
     while (forms.has(name)) name += '_';
     forms.entries.set(name, form);

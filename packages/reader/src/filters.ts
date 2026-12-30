@@ -147,7 +147,8 @@ export function runLength(bytes: Uint8Array): Uint8Array {
     if (count === 128) break;
     if (count < 128) {
       const part = bytes.subarray(at, at + count + 1);
-      out.bytes.set(part, out.room(part.length));
+      const from = out.room(part.length);
+      out.bytes.set(part, from);
       at += count + 1;
     } else if (at < bytes.length) {
       const size = 257 - count;
@@ -165,8 +166,8 @@ function unpredict(bytes: Uint8Array, parms: Dict | undefined): Uint8Array {
   const colors = clamp(parms.number('Colors') ?? 1, 1, 64);
   const bits = clamp(parms.number('BitsPerComponent') ?? 8, 1, 16);
   const columns = clamp(parms.number('Columns') ?? 1, 1, 1 << 24);
-  const pixel = Math.max(1, (colors * bits) >> 3);
-  const row = (colors * bits * columns + 7) >> 3;
+  const pixel = Math.ceil(colors * bits / 8);
+  const row = Math.ceil(colors * bits * columns / 8);
   return predictor === 2 ? tiff(bytes, row, colors, bits, columns) : png(bytes, row, pixel);
 }
 
@@ -174,7 +175,7 @@ const clamp = (value: number, low: number, high: number): number => Math.min(hig
 
 function png(bytes: Uint8Array, row: number, pixel: number): Uint8Array {
   const rows = Math.ceil(bytes.length / (row + 1));
-  const out = new Uint8Array(rows * row);
+  const out = new Uint8Array(bytes.length - rows);
   let written = 0;
   for (let y = 0; y < rows; y++) {
     const from = y * (row + 1);
