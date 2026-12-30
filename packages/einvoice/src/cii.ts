@@ -6,10 +6,17 @@
  * (validators are sequence-strict); totals come from computeTotals() so
  * the XML and the rendered PDF can never disagree about money.
  */
-import type { Invoice, InvoiceLine, InvoiceTotals, Party, VatBreakdown } from './model.js';
+import { decimalString, vatCategoryOf, type Invoice, type InvoiceLine, type InvoiceTotals, type Party, type VatBreakdown } from './model.js';
 
+/**
+ * Escape text for XML 1.0. Characters XML cannot carry at all (C0 controls
+ * other than tab, LF and CR; lone surrogates; U+FFFE, U+FFFF) are dropped:
+ * one of them would make the whole file unreadable to a parser.
+ */
 export function xmlEscape(s: string): string {
   return s
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (m) => (m.length === 2 ? m : ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -22,8 +29,14 @@ function ciiDate(iso: string): string {
   return iso.split('-').join('');
 }
 
+/** A rounded money amount: always two decimals. */
 function amount(v: number): string {
   return v.toFixed(2);
+}
+
+/** A unit price: every decimal the caller gave (at least two), never rounded. */
+function price(v: number): string {
+  return decimalString(v, 2);
 }
 
 function party(p: Party, tag: 'SellerTradeParty' | 'BuyerTradeParty'): string {
@@ -51,14 +64,14 @@ function lineItem(line: InvoiceLine, index: number, lineAmount: number): string 
     `<ram:AssociatedDocumentLineDocument><ram:LineID>${index + 1}</ram:LineID></ram:AssociatedDocumentLineDocument>` +
     `<ram:SpecifiedTradeProduct><ram:Name>${xmlEscape(line.description)}</ram:Name></ram:SpecifiedTradeProduct>` +
     `<ram:SpecifiedLineTradeAgreement>` +
-    `<ram:NetPriceProductTradePrice><ram:ChargeAmount>${amount(line.unitPrice)}</ram:ChargeAmount></ram:NetPriceProductTradePrice>` +
+    `<ram:NetPriceProductTradePrice><ram:ChargeAmount>${price(line.unitPrice)}</ram:ChargeAmount></ram:NetPriceProductTradePrice>` +
     `</ram:SpecifiedLineTradeAgreement>` +
     `<ram:SpecifiedLineTradeDelivery>` +
-    `<ram:BilledQuantity unitCode="${line.unitCode ?? 'C62'}">${line.quantity}</ram:BilledQuantity>` +
+    `<ram:BilledQuantity unitCode="${xmlEscape(line.unitCode ?? 'C62')}">${decimalString(line.quantity)}</ram:BilledQuantity>` +
     `</ram:SpecifiedLineTradeDelivery>` +
     `<ram:SpecifiedLineTradeSettlement>` +
-    `<ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode>` +
-    `<ram:RateApplicablePercent>${line.vatRate}</ram:RateApplicablePercent></ram:ApplicableTradeTax>` +
+    `<ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>${vatCategoryOf(line)}</ram:CategoryCode>` +
+    `<ram:RateApplicablePercent>${decimalString(line.vatRate)}</ram:RateApplicablePercent></ram:ApplicableTradeTax>` +
     `<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${amount(lineAmount)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation>` +
     `</ram:SpecifiedLineTradeSettlement>` +
     `</ram:IncludedSupplyChainTradeLineItem>`
@@ -70,9 +83,10 @@ function vatRow(v: VatBreakdown): string {
     `<ram:ApplicableTradeTax>` +
     `<ram:CalculatedAmount>${amount(v.tax)}</ram:CalculatedAmount>` +
     `<ram:TypeCode>VAT</ram:TypeCode>` +
+    (v.exemptionReason ? `<ram:ExemptionReason>${xmlEscape(v.exemptionReason)}</ram:ExemptionReason>` : '') +
     `<ram:BasisAmount>${amount(v.basis)}</ram:BasisAmount>` +
-    `<ram:CategoryCode>S</ram:CategoryCode>` +
-    `<ram:RateApplicablePercent>${v.rate}</ram:RateApplicablePercent>` +
+    `<ram:CategoryCode>${v.category}</ram:CategoryCode>` +
+    `<ram:RateApplicablePercent>${decimalString(v.rate)}</ram:RateApplicablePercent>` +
     `</ram:ApplicableTradeTax>`
   );
 }
@@ -87,7 +101,7 @@ export function invoiceToCiiXml(inv: Invoice, totals: InvoiceTotals): string {
     : '';
   const paymentMeans = inv.iban
     ? `<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode>` +
-      `<ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${xmlEscape(inv.iban)}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>` +
+      `<ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${xmlEscape(inv.iban.replace(/\s+/g, ''))}</ram:IBANID></ram:PayeePartyCreditorFinancialAccount>` +
       `</ram:SpecifiedTradeSettlementPaymentMeans>`
     : '';
   const paymentTerms =
