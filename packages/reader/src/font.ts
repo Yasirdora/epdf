@@ -27,6 +27,8 @@ export interface Glyph {
 
 export interface SystemFont {
   family: string;
+  /** one of the fonts every reader has: its letters keep their shape if the file's widths are plainly wrong */
+  common: boolean;
   bold: boolean;
   italic: boolean;
 }
@@ -63,6 +65,15 @@ function openProgram(descriptor: Dict | undefined, name: string, read: Read, rep
   }
 }
 
+/** "ComicSansMS,Bold" is "Comic Sans MS" to a browser. */
+function familyOf(name: string): string {
+  return name
+    .replace(/[,-].*$/, '')
+    .replace(/(PS)?MT$/, '')
+    .replace(/[^A-Za-z0-9 ]/g, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
 /** "ABCDEF+Arial-BoldMT" names a subset of Arial Bold. */
 function systemFont(name: string, descriptor: Dict | undefined): SystemFont {
   const plain = name.replace(/^[A-Z]{6}\+/, '');
@@ -73,7 +84,9 @@ function systemFont(name: string, descriptor: Dict | undefined): SystemFont {
     : serif || (!/arial|helvetica|sans|verdana|calibri|tahoma/i.test(plain) && (flags & 2) !== 0) ? '"Times New Roman", Times, "Liberation Serif", serif'
     : 'Arial, Helvetica, "Liberation Sans", sans-serif';
   return {
-    family,
+    // The font itself may be on this device; the rest are look-alikes.
+    family: `"${familyOf(plain)}", ${family}`,
+    common: /^(Arial|Helvetica|Times|TimesNewRoman|Courier|CourierNew)(PS)?(MT)?([,-]|$)/.test(plain),
     bold: /bold|black|heavy|demi/i.test(plain) || (flags & 0x40000) !== 0 || (descriptor?.number('FontWeight') ?? 400) >= 600,
     italic: /italic|oblique/i.test(plain) || (flags & 64) !== 0,
   };

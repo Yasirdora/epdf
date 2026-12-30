@@ -392,13 +392,10 @@ export class Painter {
   private layer(): Context {
     const { width, height } = this.canvas;
     const { spare } = this.job;
-    const found = spare.findIndex(({ canvas }) => canvas.width === width && canvas.height === height);
+    const found = spare.findIndex((layer) => typeof layer.reset === 'function' && layer.canvas.width === width && layer.canvas.height === height);
     if (found < 0) return this.job.createCanvas(width, height).getContext('2d', { willReadFrequently: false }) as Context;
     const [layer] = spare.splice(found, 1) as [Context];
-    layer.setTransform(1, 0, 0, 1, 0, 0);
-    layer.globalAlpha = 1;
-    layer.globalCompositeOperation = 'source-over';
-    layer.clearRect(0, 0, width, height);
+    layer.reset();
     return layer;
   }
 
@@ -587,20 +584,23 @@ export class Painter {
     const painter = this.child(canvas, this.base);
     painter.state.matrix = multiply(this.state.matrix, toMatrix(form.dict.numbers('Matrix')));
     const luminosity = mask.name('S') !== 'Alpha';
+    const data = this.job.file.data(form);
+    // A mask that paints nothing at all would hide everything; every reader takes it for a mistake.
+    if (luminosity && !DRAWS.test(latin1(data))) return undefined;
     if (luminosity) {
       const space = form.dict.dict('Group')?.get('CS') ?? null;
       const back = mask.numbers('BC');
       painter.context.fillStyle = back && space ? css(makeColorSpace(space, this.resources, this.job.file.data), back) : BLACK.css;
       painter.context.fillRect(0, 0, canvas.width, canvas.height);
     }
-    for (const _ of painter.inside(this.job.file.data(form), form.dict.dict('Resources') ?? this.resources, form.dict.numbers('BBox')));
+    for (const _ of painter.inside(data, form.dict.dict('Resources') ?? this.resources, form.dict.numbers('BBox')));
     const transfer = mask.get('TR');
     const curve = transfer === null || transfer instanceof Name ? undefined : makeFunction(transfer, this.job.file.data);
     if (!luminosity && !curve) return canvas;
     const levels = Uint8ClampedArray.from({ length: 256 }, (_, i) => (curve ? (curve([i / 255])[0] ?? 0) * 255 : i));
     const pixels = painter.context.getImageData(0, 0, canvas.width, canvas.height);
-    const { data } = pixels;
-    for (let i = 0; i < data.length; i += 4) data[i + 3] = levels[luminosity ? (data[i]! * 77 + data[i + 1]! * 151 + data[i + 2]! * 28) >> 8 : data[i + 3]!]!;
+    const own = pixels.data;
+    for (let i = 0; i < own.length; i += 4) own[i + 3] = levels[luminosity ? (own[i]! * 77 + own[i + 1]! * 151 + own[i + 2]! * 28) >> 8 : own[i + 3]!]!;
     painter.context.putImageData(pixels, 0, 0);
     return canvas;
   }
@@ -766,7 +766,8 @@ export class Painter {
     // The file's own width counts: the letters are narrowed or widened to it.
     const wanted = (glyph.width / 1000) * EM;
     const actual = context.measureText(sign).width;
-    const fit = wanted > 0 && actual > 0 ? wanted / actual : 1;
+    let fit = wanted > 0 && actual > 0 ? wanted / actual : 1;
+    if (system.common && Math.abs(fit - 1) > 0.3) fit = 1;
     place(context, multiply(matrix, [fit / EM, 0, 0, -1 / EM, 0, 0]));
     if (how === 'fill') context.fillText(sign, 0, 0);
     else {
@@ -800,6 +801,13 @@ export class Painter {
   }
 }
 
+/** Any operator that leaves a mark. */
+const DRAWS = /(^|[\s\])>])(f|F|f\*|B|B\*|b|b\*|S|s|sh|Do|EI|Tj|TJ|'|")(?=$|[\s/[(<])/;
+const latin1 = (bytes: Uint8Array): string => {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
+  return text;
+};
 const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
 /** TR and TR2: curves for a printing press; the usual entries leave everything as it is. */

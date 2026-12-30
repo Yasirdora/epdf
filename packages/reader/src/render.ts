@@ -25,10 +25,12 @@ export interface Rendered {
 
 /** So long the page may hold up everything else at a time. */
 const SLICE = 14;
+const MOST_SIDE = 16384;
 
 export async function renderPage(file: PdfFile, page: Page, options: RenderOptions = {}): Promise<Rendered> {
-  const scale = options.scale ?? 1;
   const size = pageSize(page);
+  // No browser has canvases of any size: a page beyond that comes out smaller instead of empty.
+  const scale = Math.min(options.scale ?? 1, MOST_SIDE / size.width, MOST_SIDE / size.height);
   const createCanvas = options.createCanvas ?? browserCanvas;
   const canvas = createCanvas(Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale)));
   const missing = new Set<string>();

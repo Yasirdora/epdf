@@ -87,7 +87,7 @@ export class PictureReader {
       const jpeg = decodeJpeg(bytes, picture.parms?.number('ColorTransform'));
       return { ...jpeg, bits: 8 };
     }
-    if (picture?.filter === 'JPXDecode') return fromJpx(decodeJpx(bytes));
+    if (picture?.filter === 'JPXDecode') return fromJpx(decodeJpx(bytes), components);
     if (!width || !height || width * height > MOST_PIXELS) throw new Error('picture: its size makes no sense');
     if (picture?.filter === 'JBIG2Decode') {
       const globals = picture.parms?.stream('JBIG2Globals');
@@ -111,7 +111,9 @@ export class PictureReader {
 const whole = (value: number | undefined): number => Math.max(0, Math.trunc(value ?? 0));
 const deviceSpace = (components: number): Name => Name.of(components === 1 ? 'DeviceGray' : components === 4 ? 'DeviceCMYK' : 'DeviceRGB');
 
-function fromJpx({ width, height, components, data, colour, alpha }: ReturnType<typeof decodeJpx>): Samples {
+/** `wanted` is what the PDF's own colour space asks for: channels beyond it are opacity. */
+function fromJpx({ width, height, components, data, colour, alpha }: ReturnType<typeof decodeJpx>, wanted?: number): Samples {
+  if (wanted === components) return { width, height, components, bits: 8, data };
   if (alpha === undefined && (components === 1 || components === 3 || components === 4)) {
     return { width, height, components, bits: 8, data, ...(colour === 'cmyk' ? { space: Name.of('DeviceCMYK') } : {}) };
   }

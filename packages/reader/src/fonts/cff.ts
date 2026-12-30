@@ -172,7 +172,12 @@ function fontDictionaries(bytes: Uint8Array, top: Dict, count: number) {
       const dict = dictionary(array.get(index));
       const transform = dict.get(1207);
       fd = privateData(bytes, dict);
-      if (transform) fd.transform = matrix(transform);
+      if (transform) {
+        fd.transform = matrix(transform);
+        // With no matrix for the whole font, a part's own 0.001 is the whole way to text space, not a further step.
+        const size = Math.max(...fd.transform.slice(0, 4).map(Math.abs));
+        if (!top.has(1207) && size < 0.1) fd.transform = matrix(transform.map((value) => value * 1000));
+      }
       cache.set(index, fd);
     }
     return fd;

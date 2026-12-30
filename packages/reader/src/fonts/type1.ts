@@ -194,7 +194,9 @@ class Type1Data {
       } else if (section === 'subrs' && token === 'dup') {
         const index = input.number();
         check(valid(index, 65536), 'bad Type 1 Subr number');
-        this.subrs.set(index, this.binary(input, input.number()));
+        const code = this.binary(input, input.number());
+        // A font may bring a second set for coarse printers, without flex and hints: the first one counts.
+        if (!this.subrs.has(index)) this.subrs.set(index, code);
       } else if (token === '/lenIV') {
         this.lenIV = input.number();
         check(this.lenIV === -1 || valid(this.lenIV, 65536), 'bad lenIV');
