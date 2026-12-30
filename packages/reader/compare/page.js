@@ -19,6 +19,7 @@ function blocks(canvas) {
 }
 
 function difference(a, b) {
+  if (Math.min(a.width, b.width, a.height, b.height) < 5) return { off: a.width === b.width && a.height === b.height ? 0 : 1, mean: 0 };
   const p = blocks(a);
   const q = blocks(b);
   if (p.w !== q.w || p.h !== q.h) return { off: 1, mean: 255 };

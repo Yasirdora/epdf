@@ -1,17 +1,23 @@
 {
   "name": "@epdf/reader",
   "version": "0.1.0",
-  "description": "Open, show and sign existing PDFs: parser with recovery, decryption, fonts, image codecs, a canvas renderer and append-only updates. Zero runtime dependencies outside ePDF.",
+  "description": "Opens PDFs that others made, draws their pages on a canvas and adds signatures and text without changing a byte of the original. No runtime dependencies outside ePDF.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -37,7 +43,7 @@
     "zero-dependencies"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "dependencies": {

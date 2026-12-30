@@ -454,18 +454,22 @@ export class Painter {
     const over = (size: number, step: number): number => Math.min(4, Math.max(0, Math.ceil(size / step - 1.001)));
     const data = this.job.file.data(pattern);
     this.job.active.add(pattern);
-    for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
-      for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) {
-        const painter = this.child(tile, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]));
-        if (uncolored) {
-          painter.state.fill = painter.state.stroke = { space: undefined, css: color };
-          painter.colorless = true;
+    try {
+      for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
+        for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) {
+          const painter = this.child(tile, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]));
+          if (uncolored) {
+            painter.state.fill = painter.state.stroke = { space: undefined, css: color };
+            painter.colorless = true;
+          }
+          painter.box(box);
+          for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
+          painter.reset();
         }
-        painter.box(box);
-        for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
       }
+    } finally {
+      this.job.active.delete(pattern);
     }
-    this.job.active.delete(pattern);
     const made = { canvas: tile, base };
     this.job.tiles.set(key, made);
     return made;

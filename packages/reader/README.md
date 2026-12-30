@@ -1,0 +1,69 @@
+# @epdf/reader
+
+Opens PDFs that other programs made, draws their pages on a canvas, and adds to them without changing a byte of what is there. Everything it needs is in this package: the parser, decryption, the font readers, the image decoders and the painter. There are no runtime dependencies outside ePDF, no WebAssembly and no worker to host.
+
+It was written for one job: a person opens a contract in the browser, signs it and sends it back, and the file never leaves the device. That job sets the rule the whole package follows: **a page is drawn right, or the reader says what is missing.**
+
+## Show a page
+
+```ts
+import { PdfFile, renderPage } from '@epdf/reader';
+
+const file = new PdfFile(bytes);                    // Uint8Array; throws NotPdf or PasswordNeeded
+const { canvas, text, missing } = await renderPage(file, file.pages[0], { scale: 2 });
+
+document.body.append(canvas);
+if (missing.length) console.warn('Not drawn as the file wants it:', missing);
+```
+
+`text` is the page's text in reading order of the file, for screen readers and search. `missing` is empty when the page is complete. Long pages give way to the browser every few milliseconds, and an `AbortSignal` stops them.
+
+## Sign it
+
+```ts
+import { addMarks, measureText } from '@epdf/reader';
+
+const date = '14 January 2027';
+const signed = addMarks(file, [
+  // strokes on a 600 x 240 pad, scaled into a box on page 1
+  { kind: 'ink', page: 0, x: 90, y: 640, width: 180, height: 72, color: [17, 23, 22], pad: [600, 240], lines },
+  { kind: 'text', page: 0, x: 330, y: 660, ...measureText(date, 12)!, size: 12, text: date, color: [17, 23, 22] },
+]);
+```
+
+Positions are points from the top left corner of the page as a person sees it, whatever its rotation or crop box. The result is an incremental update (ISO 32000-1, 7.5.6): the original file, byte for byte, with the new objects after it. So the original can always be cut out again, and an earlier digital signature still covers exactly the bytes it was made for.
+
+`signatureFields(file)` finds the empty signature fields of a form, `hasDigitalSignature(file)` tells you when a file is certified already, and `Update` is the lower level for other changes.
+
+## What it reads
+
+| | |
+|---|---|
+| Structure | cross-reference tables and streams, hybrid files, object streams, page trees with faults; damaged files are repaired by reading them from end to end |
+| Encryption | RC4 and AES, 40 to 256 bits (security handler revisions 2 to 6) |
+| Filters | Flate, LZW, ASCII85, ASCIIHex, RunLength, with PNG and TIFF predictors |
+| Images | JPEG (baseline and progressive, RGB, YCbCr, CMYK), JPEG 2000, JBIG2, CCITT Group 3 and 4, soft masks, colour keys |
+| Fonts | TrueType, OpenType/CFF, Type 1, Type 3, CID fonts, embedded character maps |
+| Colour | device, calibrated, Lab, Indexed, Separation, DeviceN; ICC profiles by their number of components |
+| Painting | paths, clipping, dashes, all seven shading types, tiling patterns, transparency groups, soft masks, blend modes, optional content, annotations with and without appearance |
+
+## How it is checked
+
+`npm run compare -- <folder> <results>` draws every PDF of a folder with this package and with Mozilla's pdf.js in the same Chrome and compares the pictures. On the 1,136 files of pdf.js's own public test collection, which gathers fifteen years of files that broke some reader:
+
+<!-- numbers -->
+
+`compare/apple.js` draws disputed pages with Apple's PDFKit as a third opinion. pdf.js is a development dependency for this comparison only; no code of it is used or shipped.
+
+## Limits
+
+- **Predefined character maps for Chinese, Japanese and Korean** (`90ms-RKSJ-H`, `UniGB-UTF16-H` and so on) are not included, only Identity and maps inside the file. Text that needs one is reported as missing.
+- **Fonts that aren't in the file** are drawn with the closest font of the device, fitted to the widths the file gives.
+- **Colour** is good for reading, not for proofing: ICC profiles are not evaluated, overprint and transfer functions are ignored (the latter with a report), CMYK is converted with a formula.
+- **Knockout groups** are drawn as ordinary groups, with a report.
+- **Form fields** are shown as the file draws them; they can't be filled in. XFA forms, JavaScript, sound and video are ignored.
+- **`addMarks` puts ink on a page.** It makes no cryptographic signature and proves nothing about who signed.
+- Encrypted files can be read, but not added to.
+- Brotli compression is not supported yet.
+
+Tested on Node 20, 22 and 24 (parsing) and in Chrome (drawing). Part of [ePDF](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.

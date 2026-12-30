@@ -106,17 +106,22 @@ export class CMap {
     return this.texts.get(code)?.charCodeAt(0);
   }
 
-  /** The next code in a string: its value and its length in bytes. */
+  /** The next code in a string: its value and its length in bytes. A code outside every range is -1, the sign for "unknown". */
   read(bytes: Uint8Array, at: number): { code: number; length: number } {
     let code = 0;
     for (let length = 1; length <= 4 && at + length <= bytes.length; length++) {
       code = code * 256 + bytes[at + length - 1]!;
       if (this.spaces.some((space) => space.length === length && within(space, code))) return { code, length };
     }
-    const length = Math.min(bytes.length - at, this.spaces.length ? Math.min(...this.spaces.map((space) => space.length)) : 2);
+    // A code that starts like those of a range is as long as they are, even if it goes wrong later (9.7.6.3).
+    const first = bytes[at] ?? 0;
+    const like = this.spaces.find(({ length, low, high }) => first >= Math.floor(low / 256 ** (length - 1)) && first <= Math.floor(high / 256 ** (length - 1)));
+    const usual = like?.length ?? (this.spaces.length ? Math.min(...this.spaces.map((space) => space.length)) : 2);
+    const length = Math.max(1, Math.min(bytes.length - at, usual));
+    if (this.spaces.length) return { code: -1, length };
     code = 0;
     for (let i = 0; i < length; i++) code = code * 256 + bytes[at + i]!;
-    return { code, length: Math.max(1, length) };
+    return { code, length };
   }
 }
 

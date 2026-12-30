@@ -8,6 +8,7 @@ A PDF engine for structured documents, written in TypeScript. It has no runtime 
 | [`@epdf/document`](packages/document) | Layout engine: paragraphs with mixed runs, tables with repeated header rows, images, footnotes, keep-together, keep-with-next, orphan and widow rules, page headers and footers. |
 | [`@epdf/einvoice`](packages/einvoice) | EN 16931 invoice model with validation, totals in exact decimal arithmetic, Factur-X / ZUGFeRD CII XML (EN 16931 profile), and `applyFacturX` to attach it to a PDF/A-3 document. |
 | [`@epdf/templates`](packages/templates) | Six ready documents: invoice, CV, report, letter, academic paper, screenplay (from Fountain text). |
+| [`@epdf/reader`](packages/reader) | Opens PDFs that others made, draws their pages on a canvas and adds signatures and text without changing a byte of the original. Own parser, decryption, fonts and image decoders. |
 | [`apps/studio`](apps/studio) | A browser playground: edit the data, see the PDF, download it, drop it back in and go on editing. |
 
 ## Install
@@ -35,6 +36,18 @@ const page = pdf.addPage(595.28, 841.89); // A4, in points
 page.text('Hello', 72, 72, { size: 24 });
 const bytes = pdf.build(); // Uint8Array
 ```
+
+### Reading and signing a PDF that someone else made
+
+```ts
+import { PdfFile, renderPage, addMarks } from '@epdf/reader';
+
+const file = new PdfFile(bytes);
+const { canvas, missing } = await renderPage(file, file.pages[0], { scale: 2 });
+const signed = addMarks(file, [{ kind: 'ink', page: 0, x: 90, y: 640, width: 180, height: 72, color: [17, 23, 22], pad: [600, 240], lines }]);
+```
+
+`missing` names whatever could not be drawn, so a page is never shown wrongly without a word. More in the [reader's README](packages/reader).
 
 ### An invoice with Factur-X data inside
 
@@ -92,7 +105,7 @@ The layout is US Letter in 12 pt Courier, with dual dialogue side by side and `(
 
 ## What you can rely on
 
-- **No runtime dependencies.** The four packages depend only on each other. Compression, font subsetting and number formatting are part of the code.
+- **No runtime dependencies.** The packages depend only on each other. Compression, font subsetting and number formatting are part of the code.
 - **Deterministic output.** No timestamps unless you pass a date, no random identifiers, no `Intl`. Each template has a test that builds the document twice and compares the bytes.
 - **Exact money.** `computeTotals` works in whole cents with integer arithmetic: line amounts are rounded half away from zero, VAT is computed per category and rate on the summed basis.
 - **The data travels with the file.** Every template attaches the data it was built from as `document.json` (the screenplay attaches its Fountain text). `extractAttachment(pdfBytes, 'document.json')` gives it back, which is how the Studio reopens a PDF for editing. Files made with `@epdf/core` or `@epdf/document` directly carry only what you attach.
@@ -108,7 +121,8 @@ Read these before you choose epdf for a project.
 - **Images:** JPEG only, greyscale or RGB.
 - **Layout:** one column. No floats, no multi-column pages.
 - **Not there:** tagged PDF (PDF/UA), digital signatures, encryption, forms.
-- **`extractAttachment` is not a PDF parser.** It reads files written by epdf and nothing else.
+- **`extractAttachment` is not a PDF parser.** It reads files written by epdf and nothing else. `@epdf/reader` is the parser.
+- **The reader has limits of its own**, listed in [its README](packages/reader#limits).
 
 ## Development
 

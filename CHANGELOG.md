@@ -5,6 +5,16 @@ All notable changes to epdf are documented here. The project follows
 
 ## [Unreleased]
 
+### `@epdf/reader`: new
+
+Opens, draws and signs PDFs that other programs made: parser with repair,
+decryption (revisions 2 to 6), TrueType, CFF, Type 1 and Type 3 fonts, JPEG,
+JPEG 2000, JBIG2 and CCITT images, shadings, patterns, transparency, and
+append-only updates that leave the original bytes untouched. Compared page by
+page with pdf.js; what can't be drawn is reported.
+
+### Everything else
+
 - Renamed from OmniPDF to epdf: packages are now `@epdf/core`, `@epdf/document`,
   `@epdf/einvoice` and `@epdf/templates`, and PDFs carry the producer `epdf`.
 - One CID per used code point with a CIDToGIDMap; compact font subsets without
