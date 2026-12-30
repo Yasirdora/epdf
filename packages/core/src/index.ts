@@ -20,6 +20,8 @@ export {
   encodeWinAnsi,
   encodePdfString,
   encodePdfStringUtf16,
+  encodePdfTextString,
+  encodePdfName,
   UnsupportedCharacterError,
 } from './encoding/winansi.js';
 export {

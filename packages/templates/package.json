@@ -1,17 +1,23 @@
 {
   "name": "@epdf/templates",
   "version": "0.1.0",
-  "description": "Document templates for epdf \u2014 invoice, and later CV, report, screenplay, paper. Templates map data to layout blocks: document types are data, not code.",
+  "description": "Document templates for epdf: invoice, CV, report, letter, academic paper and screenplay (with a Fountain parser). Each template maps plain data to layout blocks and embeds that data in the PDF.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -26,12 +32,17 @@
   },
   "keywords": [
     "invoice",
+    "cv",
+    "report",
+    "letter",
+    "screenplay",
+    "fountain",
     "templates",
     "pdf",
     "documents"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "dependencies": {

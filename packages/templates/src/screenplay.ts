@@ -163,13 +163,17 @@ export function screenplayDocument(source: string, opts: ScreenplayOptions = {})
         para(rest.map((l) => l.text).join('\n'), rest.length, { ...(align !== undefined ? { align } : {}) });
         return;
       }
-      if (avail >= 2 && rest.length - avail >= 2) {
-        const head = rest.slice(0, avail);
+      // Fill the page, but leave two lines to carry over. A fresh page always
+      // takes at least two lines, so every pass through here makes progress
+      // (a block one line longer than a page used to break pages forever).
+      const take = Math.min(avail, rest.length - 2);
+      if (take >= 2) {
+        const head = rest.slice(0, take);
         para(head.map((l) => l.text).join('\n'), head.length, { ...(align !== undefined ? { align } : {}) });
         brk();
-        rest = rest.slice(avail);
+        rest = rest.slice(take);
       } else {
-        brk(); // try again on a fresh page (a >54-line block loops and splits)
+        brk(); // too little room left here: start the block on a fresh page
       }
     }
   };

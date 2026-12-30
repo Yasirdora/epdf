@@ -1,17 +1,23 @@
 {
   "name": "@epdf/document",
   "version": "0.1.0",
-  "description": "Block model, measurer, and convergence paginator for epdf \u2014 paragraphs, tables, footnotes, keep rules, page furniture, two-pass totals. Turns structured content into laid-out pages on @epdf/core.",
+  "description": "Layout engine for epdf: paragraphs, tables, images, footnotes, keep rules, page headers and footers, paginated onto @epdf/core.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -33,7 +39,7 @@
     "documents"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "dependencies": {

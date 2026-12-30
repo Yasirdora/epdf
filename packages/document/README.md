@@ -1,6 +1,6 @@
 # @epdf/document
 
-Layout engine for epdf: styled text, tables, images and footnotes, paginated by convergence.
+Layout engine for epdf: styled text, tables, images and footnotes, laid out onto pages.
 
 ```bash
 npm install @epdf/document
@@ -21,7 +21,7 @@ const doc = new LayoutDocument({
 doc.font('body', 'Helvetica');
 doc.paragraph([
   { text: 'Wear rates were nominal' },
-  { text: ', with one exception.', note: 'Train 17 replaced 2026-08-19.' }, // ← real footnote
+  { text: ', with one exception.', note: 'Train 17 replaced 2026-08-19.' }, // a footnote
 ]);
 doc.table({ columns: ['*', 'auto'], header: 1, rows: [['Metric', 'Q3'], ['Outliers', '1']] });
 const bytes = doc.build();
@@ -34,6 +34,8 @@ const bytes = doc.build();
 - Footnotes typeset at the bottom of the page the marker lands on — resolved by a pagination fixpoint.
 - keepTogether / keepWithNext / orphans / widows.
 - Header/footer furniture with resolved fonts and total page count.
-- Embedded TTF fonts via `@epdf/core`; PDF/A-3 passthrough.
+- Embedded TrueType fonts through `@epdf/core`; the `pdfa` option is passed on to it.
+
+Limits: one column, left-to-right text without shaping or hyphenation, JPEG images only. A table row with more cells than the table has columns is an error.
 
 Part of [epdf](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.

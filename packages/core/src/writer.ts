@@ -3,7 +3,8 @@
  * table, trailer. Byte-exact, deterministic:
  *
  *  - objects are emitted in ascending object number
- *  - no /ID, no dates anywhere in the file
+ *  - no dates anywhere in the file; no /ID unless asked for, and then one
+ *    derived from the file's own bytes
  *  - stream compression uses our own deterministic deflate (see deflate.ts)
  *
  * This class knows nothing about pages, fonts, or layout — it only serializes
@@ -45,8 +46,11 @@ export class PdfWriter {
     this.setObject(num, body);
   }
 
-  /** Serialize the whole file. */
-  build(root: number, info?: number): Uint8Array {
+  /**
+   * Serialize the whole file. With `id`, the trailer carries an /ID computed
+   * from every byte before the cross-reference table (PDF/A requires one).
+   */
+  build(root: number, info?: number, opts?: { id?: boolean }): Uint8Array {
     const chunks: Uint8Array[] = [];
     let offset = 0;
     const push = (u: Uint8Array): void => {
@@ -74,7 +78,8 @@ export class PdfWriter {
       xref += `${String(offsets[n]).padStart(10, '0')} 00000 n \n`;
     }
     xref += 'trailer\n';
-    xref += `<< /Size ${this.objects.length} /Root ${root} 0 R${info ? ` /Info ${info} 0 R` : ''} >>\n`;
+    const id = opts?.id ? ` /ID [<${contentId(chunks)}> <${contentId(chunks)}>]` : '';
+    xref += `<< /Size ${this.objects.length} /Root ${root} 0 R${info ? ` /Info ${info} 0 R` : ''}${id} >>\n`;
     xref += `startxref\n${xrefAt}\n%%EOF\n`;
     pushStr(xref);
 
@@ -86,6 +91,25 @@ export class PdfWriter {
     }
     return out;
   }
+}
+
+/**
+ * A 16-byte file identifier as 32 hex digits: four FNV-1a lanes over the
+ * bytes. It names the content, so equal files get equal identifiers; it is
+ * not a cryptographic digest.
+ */
+function contentId(chunks: Uint8Array[]): string {
+  const h = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b];
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i]!;
+      h[0] = Math.imul(h[0]! ^ b, 0x01000193);
+      h[1] = Math.imul(h[1]! ^ b, 0x01000193) + i;
+      h[2] = Math.imul(h[2]! ^ (b + 1), 0x01000193);
+      h[3] = Math.imul(h[3]! ^ b, 0x5bd1e995);
+    }
+  }
+  return h.map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('').toUpperCase();
 }
 
 export function ascii(s: string): Uint8Array {

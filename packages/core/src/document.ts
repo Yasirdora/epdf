@@ -7,7 +7,7 @@
  * to PDF's bottom-left space). All sizes in PostScript points (1/72 inch).
  */
 import { PdfWriter, ascii, concatBytes, fx } from './writer.js';
-import { encodePdfString, encodePdfStringUtf16, encodeWinAnsi } from './encoding/winansi.js';
+import { encodePdfName, encodePdfString, encodePdfStringUtf16, encodePdfTextString, pdfTextStringBytes } from './encoding/winansi.js';
 import { buildSrgbIccProfile } from './pdfa/icc.js';
 import { getFontMetrics, STANDARD_FONTS, type StandardFontName } from './fonts/standard.js';
 import { EmbeddedFont } from './fonts/embedded.js';
@@ -354,28 +354,34 @@ export class Document {
     // --- attachments ---
     if (namesObj) {
       // Name-tree keys are compared as PDF string bytes, so the order is the
-      // WinAnsi byte order of the names, not the order attach() was called.
+      // byte order of the written keys, not the order attach() was called.
       const order = this.attachments
         .map((_, i) => i)
         .sort((i, j) => comparePdfName(this.attachments[i]!.name, this.attachments[j]!.name));
       const entries = order
-        .map((i) => `${encodePdfString(this.attachments[i]!.name)} ${filespecObjs[i]} 0 R`)
+        .map((i) => `${encodePdfTextString(this.attachments[i]!.name)} ${filespecObjs[i]} 0 R`)
         .join(' ');
       w.setObject(namesObj, `<< /EmbeddedFiles << /Names [${entries}] >> >>`);
       this.attachments.forEach((a, i) => {
-        const mime = a.mime ? ` /Subtype /${a.mime.replace('/', '#2F')}` : '';
+        // PDF/A-3 (ISO 19005-3, 6.8) requires a MIME type on every embedded
+        // file and an AFRelationship on every file specification.
+        const mimeType = a.mime ?? (this.pdfa ? 'application/octet-stream' : undefined);
+        const mime = mimeType ? ` /Subtype ${encodePdfName(mimeType)}` : '';
         const params = ` /Params << /Size ${a.data.length} >>`;
-        const desc = a.description ? ` /Desc ${encodePdfString(a.description)}` : '';
-        const afRel = a.afRelationship ? ` /AFRelationship /${a.afRelationship}` : '';
+        const desc = a.description ? ` /Desc ${encodePdfTextString(a.description)}` : '';
+        const relationship = a.afRelationship ?? (this.pdfa ? 'Unspecified' : undefined);
+        const afRel = relationship ? ` /AFRelationship /${relationship}` : '';
         w.setObject(
           filespecObjs[i]!,
-          `<< /Type /Filespec /F ${encodePdfString(a.name)} /UF ${encodePdfStringUtf16(a.name)}${desc}${afRel} /EF << /F ${attachmentObjs[i]} 0 R /UF ${attachmentObjs[i]} 0 R >> >>`,
+          `<< /Type /Filespec /F ${encodePdfTextString(a.name)} /UF ${encodePdfStringUtf16(a.name)}${desc}${afRel} /EF << /F ${attachmentObjs[i]} 0 R /UF ${attachmentObjs[i]} 0 R >> >>`,
         );
         w.setStreamObject(attachmentObjs[i]!, ` /Type /EmbeddedFile${mime}${params}`, a.data, { compress: this.compress });
       });
     }
 
-    return w.build(catalogObj, infoObj);
+    // PDF/A requires a file identifier (ISO 19005-3, 6.1.3). It is derived
+    // from the file's own bytes, so the output stays deterministic.
+    return w.build(catalogObj, infoObj, { id: this.pdfa !== undefined });
   }
 }
 
@@ -519,10 +525,10 @@ export function asciiUri(url: string): string {
   return out;
 }
 
-/** Byte-wise order of two PDF name-tree keys (WinAnsi string values). */
+/** Byte-wise order of two PDF name-tree keys, as they are written. */
 function comparePdfName(a: string, b: string): number {
-  const ab = encodeWinAnsi(a);
-  const bb = encodeWinAnsi(b);
+  const ab = pdfTextStringBytes(a);
+  const bb = pdfTextStringBytes(b);
   const n = Math.min(ab.length, bb.length);
   for (let i = 0; i < n; i++) if (ab[i] !== bb[i]) return ab[i]! - bb[i]!;
   return ab.length - bb.length;
@@ -594,7 +600,12 @@ function buildInfoDict(meta: DocumentMetadata): string {
 }
 
 function xmpEscape(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // XML 1.0 cannot carry C0 controls (other than tab, LF, CR) or lone
+  // surrogates at all; one of them would make the whole packet unreadable.
+  return s
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, (m) => (m.length === 2 ? m : ''))
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function buildXmp(meta: DocumentMetadata, pdfa?: '3B' | '3U', extensions: string[] = []): string {

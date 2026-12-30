@@ -10,6 +10,57 @@ All notable changes to epdf are documented here. The project follows
 - One CID per used code point with a CIDToGIDMap; compact font subsets without
   hinting; URL, widow, table-header and forced-break fixes from the second review.
 
+### Third review
+
+Fixed
+
+- `@epdf/einvoice`: totals are computed in whole cents with integer
+  arithmetic. Before, a line amount whose binary product fell just under half
+  a cent was rounded down (1.3 × 6.35 gave 8.25, not 8.26), and
+  `round2` returned NaN for numbers JS prints with an exponent.
+- `@epdf/einvoice`: the CII unit price keeps all its decimals (0.1234 was
+  written as 0.12); quantities and rates are never written in exponent form.
+- `@epdf/einvoice`: a 0 % line is VAT category Z, not S (BR-S-05). Lines can
+  carry `vatCategory` (S, Z, E, AE, K, G) and `vatExemptionReason`;
+  `VatBreakdown` has `category`.
+- `@epdf/einvoice`: Factur-X XMP declares the `fx:` properties in a PDF/A
+  extension schema (ISO 19005-3, 6.6.2.3).
+- `@epdf/einvoice`: `validateInvoice` also rejects dates that are not in the
+  calendar, countries that are not two-letter codes, a negative price, a
+  malformed unit code, a missing seller VAT identifier (BR-CO-26) and an
+  invoice with neither due date nor payment terms (BR-CO-25). Characters XML
+  cannot carry are dropped; spaces are removed from the IBAN.
+- `@epdf/core`: PDF/A files carry a trailer `/ID` derived from their bytes
+  (ISO 19005-3, 6.1.3), and every attachment has a MIME type and an
+  `AFRelationship`.
+- `@epdf/core`: attachment names and descriptions are PDF text strings. A name
+  outside WinAnsi no longer throws, a description with "€" is no longer read
+  as a bullet, and `extractAttachment` finds such names again. MIME types are
+  escaped as PDF names in full.
+- `@epdf/core`: XMP stays well-formed when metadata holds control characters.
+- `@epdf/document`: a document with no content is one blank page, not a file
+  without pages; a table row with more cells than columns is a clear error,
+  not "non-finite PDF number".
+- `@epdf/templates`: a screenplay action block one or two lines longer than a
+  page no longer breaks pages without end until memory runs out.
+- `@epdf/templates`: the invoice prints a unit price with all its decimals
+  (`fmtPrice`), and the reason when a line carries no VAT.
+- Packages: `exports` gives CommonJS consumers their own type declarations
+  (`index.d.cts`).
+
+Added
+
+- CI workflow (build, type check, tests on Node 20, 22 and 24), `SECURITY.md`,
+  `CONTRIBUTING.md`. The publish workflow targets the npm registry and runs
+  the tests first.
+
+Changed
+
+- `engines` is Node 20 or later: the test tools no longer run on Node 18, so
+  nothing older is tested.
+- READMEs state what is tested and what is not: no claim of validation by
+  veraPDF or Mustang, and a list of limits.
+
 ## [0.1.0] — 2026-08-12
 
 First public release.

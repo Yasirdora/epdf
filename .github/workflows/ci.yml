@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build, type check and test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      # The packages import each other's dist, so they build in dependency order.
+      - run: npm run build --workspace packages/core
+      - run: npm run build --workspace packages/document
+      - run: npm run build --workspace packages/einvoice
+      - run: npm run build --workspace packages/templates
+      - run: npm run typecheck --workspace packages/core --workspace packages/document --workspace packages/einvoice --workspace packages/templates
+      - run: npm test --workspace packages/core --workspace packages/document --workspace packages/einvoice --workspace packages/templates
