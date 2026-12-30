@@ -550,7 +550,8 @@ class Coding {
 
   small(field: 'IT' | 'RI', bits: number): number {
     const value = this.mq ? this.number(field) : this.input.bits(bits);
-    if (value < 0 || value >= (1 << bits)) fail('invalid ' + field);
+    // Arithmetic IT is an integer. Some writers use the full line offset.
+    if (value < 0 || value >= (field === 'IT' ? maxPixels : 1 << bits)) fail('invalid ' + field);
     return value;
   }
 
@@ -880,7 +881,7 @@ function unknownLength(input: Reader): { body: Reader; rows: number } {
   return fail('missing generic region terminator');
 }
 
-function references(input: Reader, number: number, segments: Map<number, Segment>): Segment[] {
+function referenceCount(input: Reader): number {
   const first = input.byte();
   let count = first >> 5;
   if (count === 7) {
@@ -889,12 +890,39 @@ function references(input: Reader, number: number, segments: Map<number, Segment
     if (count > 65536) fail('too many segment references');
     input.take(Math.ceil((count + 1) / 8));
   } else if (count > 4) fail('invalid reference count');
+  return count;
+}
+
+function references(input: Reader, number: number, segments: Map<number, Segment>): Segment[] {
+  const count = referenceCount(input);
   const refs: Segment[] = [];
   for (let i = 0; i < count; i++) {
     const id = number <= 256 ? input.byte() : number <= 65536 ? input.u16() : input.u32();
     refs.push(segments.get(id) ?? fail('missing segment ' + id));
   }
   return refs;
+}
+
+// T.88 Annex D. In random-access files all headers precede all bodies.
+function segmentBodies(input: Reader): Reader {
+  if (input.data[0] !== 0x97 || input.u32() !== 0x974a4232) {
+    input.pos = 0;
+    return input;
+  }
+  if (input.u32() !== 0x0d0a1a0a) fail('invalid file signature');
+  const flags = input.byte();
+  if (!(flags & 2) && input.u32() !== 1) fail('expected one page');
+  if (flags & 1) return input;
+  const bodies = new Reader(input.data);
+  bodies.pos = input.pos;
+  for (let i = 0; i < 100_000; i++) {
+    const number = bodies.u32();
+    const header = bodies.byte();
+    const size = number <= 256 ? 1 : number <= 65536 ? 2 : 4;
+    bodies.take(referenceCount(bodies) * size + (header & 64 ? 4 : 1) + 4);
+    if ((header & 63) === 51) return bodies;
+  }
+  return fail('too many segments');
 }
 
 /** PDF embedded organisation (T.88 Annex D), one page with optional shared segments. */
@@ -904,10 +932,10 @@ export function decodeJbig2(data: Uint8Array, globals?: Uint8Array): Bilevel {
   let page: Page | undefined;
   for (const stream of globals ? [globals, data] : [data]) {
     const input = new Reader(stream);
+    const bodies = segmentBodies(input);
     while (input.pos < stream.length) {
       if (segments.size >= 100_000) fail('too many segments');
       const number = input.u32();
-      if (number === 0x974a4232) fail('file header not supported');
       if (segments.has(number)) fail('duplicate segment number');
       const flags = input.byte();
       const type = flags & 63;
@@ -918,8 +946,8 @@ export function decodeJbig2(data: Uint8Array, globals?: Uint8Array): Bilevel {
       let rows: number | undefined;
       if (length === 0xffffffff) {
         if (type !== 38 && type !== 39) fail('unknown segment length not supported');
-        ({ body, rows } = unknownLength(input));
-      } else body = new Reader(input.take(length));
+        ({ body, rows } = unknownLength(bodies));
+      } else body = new Reader(bodies.take(length));
       let segment: Segment = {};
       switch (type) {
         case 0: segment = dictionary(body, new Imports(refs, budget), budget); break;
@@ -950,6 +978,7 @@ export function decodeJbig2(data: Uint8Array, globals?: Uint8Array): Bilevel {
         default: fail('segment type ' + type + ' not supported');
       }
       segments.set(number, segment);
+      if (type === 51) break;
     }
   }
   if (!page) fail('missing page information');

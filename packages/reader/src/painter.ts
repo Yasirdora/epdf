@@ -14,7 +14,7 @@ import { END, Parser, Word } from './parser.js';
 import { halve, type PictureReader, type Pixels } from './picture.js';
 import { makeShading, type Shading } from './shading.js';
 import { BLACK, CAPS, JOINS, blendOf, firstState, type Paint, type State } from './state.js';
-import { fillShading, gradientOf } from './shade.js';
+import { fillGradient, fillShading, gradientOf } from './shade.js';
 import { skipInlinePicture } from './update.js';
 
 export type Canvas = HTMLCanvasElement | OffscreenCanvas;
@@ -480,8 +480,18 @@ export class Painter {
 
   private shade(key: PdfValue | undefined): void {
     if (this.hidden) return;
+    const shading = this.shading(this.resource('Shading', key));
+    const { context, state } = this;
+    if (!state.mask && !shading.bbox && (shading.paint.kind === 'axial' || shading.paint.kind === 'radial')) {
+      const matrix = this.device();
+      context.globalAlpha = state.fillAlpha;
+      context.globalCompositeOperation = state.blend;
+      place(context, matrix);
+      fillGradient(context, shading.paint, matrix);
+      return;
+    }
     const layer = this.layer();
-    fillShading(layer, this.shading(this.resource('Shading', key)), this.device(), this.layer(), false, this.job.spare);
+    fillShading(layer, shading, this.device(), this.layer(), false, this.job.spare);
     this.lay(layer, this.state.fillAlpha);
   }
 

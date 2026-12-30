@@ -296,7 +296,7 @@ function makeFrame(code: number, body: Uint8Array, data: Uint8Array): Frame {
   // T.81 B.2.5. DNL after the first scan supplies the missing line count.
   const height = header.height || readJpegHeader(data)?.height;
   if (!width || !height) invalid('missing dimensions');
-  if (width > 16384 || height > 16384 || width * height > 100_000_000) {
+  if (width > 32767 || height > 32767 || width * height > 200_000_000) {
     invalid('image too large');
   }
   if (count !== 1 && count !== 3 && count !== 4) invalid('component count not supported');
@@ -319,6 +319,9 @@ function makeFrame(code: number, body: Uint8Array, data: Uint8Array): Frame {
 
   const columns = Math.ceil(width / (8 * maxH));
   const rows = Math.ceil(height / (8 * maxV));
+  // Include MCU padding and the interleaved output in the working set.
+  const blocks = factors.reduce((sum, c) => sum + columns * rows * c.h * c.v, 0);
+  if (blocks * 64 * 2 + width * height * count > 2 ** 31) invalid('image too large');
   const components = factors.map(c => ({
     ...c,
     width: Math.ceil(width * c.h / maxH),
@@ -352,7 +355,7 @@ function readScan(frame: Frame, tables: Tables, body: Uint8Array): Scan {
     invalid('bad scan header');
   }
   const first = body[body.length - 3]!;
-  const last = body[body.length - 2]!;
+  let last = body[body.length - 2]!;
   const high = body[body.length - 1]! >> 4;
   const low = body[body.length - 1]! & 15;
   if (frame.progressive) {
@@ -360,6 +363,9 @@ function readScan(frame: Frame, tables: Tables, body: Uint8Array): Scan {
         low > 13 || high > 13 || (high !== 0 && high !== low + 1)) {
       invalid('bad progressive scan');
     }
+  } else if (!first && !last && !high && !low) {
+    // Some sequential encoders leave the unused spectral selection fields zero.
+    last = 63;
   } else if (first !== 0 || last !== 63 || high || low) {
     invalid('bad sequential scan');
   }
@@ -710,7 +716,8 @@ function convertColor(data: Uint8Array, step: number): void {
 function render(frame: Frame, transform: number | undefined): JpegPicture {
   const { width, height, components } = frame;
   const count = components.length as 1 | 3 | 4;
-  const mode = transform ?? (count === 3 ? 1 : 0);
+  const rgb = components.map(c => String.fromCharCode(c.id)).join('') === 'RGB';
+  const mode = transform ?? (count === 3 && !rgb ? 1 : 0);
   if (mode !== 0 && mode !== 1 && !(mode === 2 && count === 4)) {
     invalid('color transform not supported');
   }
@@ -745,6 +752,9 @@ export function decodeJpeg(data: Uint8Array, colorTransform?: number): JpegPictu
       frame = makeFrame(code, body, data);
     } else if (code === 0xda) {
       if (!frame) invalid('scan before frame');
+      if (!scanned && data[markers.position] === 255 && data[markers.position + 1] === 0xd9) {
+        invalid('missing dimensions or scan data');
+      }
       decodeScan(markers, frame, readScan(frame, tables, body), interval);
       scanned = true;
     } else if (code === 0xdb) {

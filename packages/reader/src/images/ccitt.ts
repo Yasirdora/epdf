@@ -176,12 +176,13 @@ function line(bits: Bits, row: Uint8Array, ref: Uint8Array, width: number, oneD:
 
 function decode(bytes: Uint8Array, options: CcittOptions, mmr: boolean) {
   const { columns = 1728, rows = 0, k = 0, endOfBlock = true, damagedRowsBeforeError = 0 } = options;
+  const maxPixels = k < 0 ? 200_000_000 : 100_000_000;
   if (![columns, rows, k, damagedRowsBeforeError].every(Number.isSafeInteger) ||
-      columns <= 0 || columns > 100_000_000 || rows < 0 || rows * columns > 100_000_000 ||
+      columns <= 0 || columns > 100_000_000 || rows < 0 || rows * columns > maxPixels ||
       damagedRowsBeforeError < 0) fail('invalid options or picture size');
 
   const stride = Math.ceil(columns / 8);
-  const limit = Math.floor(100_000_000 / columns);
+  const limit = Math.floor(maxPixels / columns);
   const bits = new Bits(bytes);
   let output = new Uint8Array(0);
   let ref: Uint8Array = new Uint8Array(stride);

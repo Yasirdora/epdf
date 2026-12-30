@@ -55,7 +55,8 @@ export function gradientOf(context: Context, paint: ShadingPaint): CanvasGradien
   return gradient;
 }
 
-function fillGradient(context: Context, paint: Extract<ShadingPaint, { kind: 'axial' | 'radial' }>, matrix: Matrix): void {
+/** Fills everything visible with a gradient; the context stands in the gradient's space already. */
+export function fillGradient(context: Context, paint: Extract<ShadingPaint, { kind: 'axial' | 'radial' }>, matrix: Matrix): void {
   const back = invert(matrix);
   if (!back) return;
   context.fillStyle = gradientOf(context, paint)!;

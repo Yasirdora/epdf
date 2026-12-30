@@ -49,7 +49,13 @@ export class PictureReader {
     // An explicit mask hides where its samples are 1; a stencil paints where they are 0. That is the same.
     if (mask instanceof Stream && mask.dict.bool('ImageMask')) return withAlpha(pixels, this.stencil(mask));
     if (Array.isArray(mask)) colorKey(samples, mask, pixels.data);
-    else if (samples.alpha && (dict.number('SMaskInData') ?? 0) > 0) for (let i = 0; i < samples.alpha.length; i++) pixels.data[i * 4 + 3] = samples.alpha[i]!;
+    else if (samples.alpha && (dict.number('SMaskInData') ?? 0) > 0) {
+      for (let i = 0; i < samples.alpha.length; i++) pixels.data[i * 4 + 3] = samples.alpha[i]!;
+      if (dict.number('SMaskInData') === 2) {
+        const matte = dict.numbers('Matte') ?? [0, 0, 0];
+        unmatte(pixels.data, matte.length === 1 ? Array(3).fill(matte[0]) : matte);
+      }
+    }
     return pixels;
   }
 
