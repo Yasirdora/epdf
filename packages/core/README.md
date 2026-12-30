@@ -1,13 +1,13 @@
-# @xpdf/core
+# @epdf/core
 
-Zero-dependency, byte-deterministic PDF writer — the foundation of the xpdf document engine.
+Zero-dependency, byte-deterministic PDF writer — the foundation of the epdf document engine.
 
 ```bash
-npm install @xpdf/core
+npm install @epdf/core
 ```
 
 ```ts
-import { Document } from '@xpdf/core';
+import { Document } from '@epdf/core';
 
 const pdf = new Document({ title: 'Hello' });
 const page = pdf.addPage(595.28, 841.89); // A4
@@ -24,4 +24,4 @@ const bytes: Uint8Array = pdf.build(); // same input → same bytes, every time
 - **Reader**: `extractEmbeddedFiles` / `extractAttachment` for the living-payload round-trip.
 - **Zero dependencies**, ESM + CJS + types, Node 18+ and browsers.
 
-Part of [xpdf](https://github.com/Yasirdora/xpdf). MIT © 2026 Yasirdora.
+Part of [epdf](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.

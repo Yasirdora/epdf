@@ -1,12 +1,12 @@
 # Changelog
 
-All notable changes to xpdf are documented here. The project follows
+All notable changes to epdf are documented here. The project follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Renamed from OmniPDF to xpdf: packages are now `@xpdf/core`, `@xpdf/document`,
-  `@xpdf/einvoice` and `@xpdf/templates`, and PDFs carry the producer `xpdf`.
+- Renamed from OmniPDF to epdf: packages are now `@epdf/core`, `@epdf/document`,
+  `@epdf/einvoice` and `@epdf/templates`, and PDFs carry the producer `epdf`.
 - One CID per used code point with a CIDToGIDMap; compact font subsets without
   hinting; URL, widow, table-header and forced-break fixes from the second review.
 
@@ -14,7 +14,7 @@ All notable changes to xpdf are documented here. The project follows
 
 First public release.
 
-### @xpdf/core
+### @epdf/core
 - Deterministic PDF writer: object allocator, xref/trailer, streams.
 - Own fixed-Huffman DEFLATE (RFC 1950 zlib format) and INFLATE with
   header/adler32 verification — zero dependencies.
@@ -27,7 +27,7 @@ First public release.
 - Reader: `extractEmbeddedFiles` / `extractAttachment` (living-payload
   round-trip).
 
-### @xpdf/document
+### @epdf/document
 - Layout engine: paragraphs with mixed styled runs, tables (column
   solving, repeated headers, row chunking), images, spacers, page breaks.
 - Pagination: keepTogether/keepWithNext, orphans/widows, convergence
@@ -35,13 +35,13 @@ First public release.
 - Render furniture: page header/footer callbacks with font resolution
   (`FurnitureContext.font`) and total page count.
 
-### @xpdf/einvoice
+### @epdf/einvoice
 - EN 16931 invoice model with validation and decimal-exact totals
   (decimal-string scaling; shared by XML and visual layer).
 - Factur-X / ZUGFeRD CII XML (D16B, EN16931 profile, XSD sequence order).
 - `applyFacturX`: attaches factur-x.xml + fx: XMP extension in one call.
 
-### @xpdf/templates
+### @epdf/templates
 - Invoice (single source of truth for totals; branded theme).
 - CV, business letter, report (title page, numbered sections, rich
   blocks, "Page X of Y"), academic paper (abstract, hanging-indent
@@ -53,7 +53,7 @@ First public release.
   screenplay round-trips its Fountain text.
 
 ### apps/studio
-- xpdf Studio playground (React + Vite): six template tabs, live
+- epdf Studio playground (React + Vite): six template tabs, live
   preview, download, drag-back restore from document.json.
 
 ### Validation
@@ -67,4 +67,4 @@ First public release.
   (veraPDF, Mustang) pending — treat as pre-certification.
 - Single-column layout; TrueType (glyf) fonts only; Latin scripts only.
 
-[0.1.0]: https://github.com/Yasirdora/xpdf/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Yasirdora/epdf/releases/tag/v0.1.0

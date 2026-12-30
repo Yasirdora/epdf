@@ -29,9 +29,9 @@ function tinyJpeg(): Uint8Array {
 
 describe('Document', () => {
   it('builds a valid single-page PDF with text', () => {
-    const doc = new Document({ title: 'Test', author: 'xpdf' });
+    const doc = new Document({ title: 'Test', author: 'epdf' });
     const page = doc.addPage();
-    page.text('Hello xpdf', 48, 48, { size: 24 });
+    page.text('Hello epdf', 48, 48, { size: 24 });
     const bytes = doc.build();
     const str = latin1(bytes);
 
@@ -43,7 +43,7 @@ describe('Document', () => {
     expect(str).not.toContain('/CreationDate'); // deterministic by default
 
     const streams = inflatedStreams(bytes);
-    expect(streams.some((s) => s.includes('(Hello xpdf) Tj'))).toBe(true);
+    expect(streams.some((s) => s.includes('(Hello epdf) Tj'))).toBe(true);
   });
 
   it('converts top-left coordinates to PDF space', () => {

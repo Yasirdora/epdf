@@ -1,13 +1,13 @@
-# @xpdf/document
+# @epdf/document
 
-Layout engine for xpdf: styled text, tables, images and footnotes, paginated by convergence.
+Layout engine for epdf: styled text, tables, images and footnotes, paginated by convergence.
 
 ```bash
-npm install @xpdf/document
+npm install @epdf/document
 ```
 
 ```ts
-import { LayoutDocument } from '@xpdf/document';
+import { LayoutDocument } from '@epdf/document';
 
 const doc = new LayoutDocument({
   pageSize: 'A4',
@@ -34,6 +34,6 @@ const bytes = doc.build();
 - Footnotes typeset at the bottom of the page the marker lands on — resolved by a pagination fixpoint.
 - keepTogether / keepWithNext / orphans / widows.
 - Header/footer furniture with resolved fonts and total page count.
-- Embedded TTF fonts via `@xpdf/core`; PDF/A-3 passthrough.
+- Embedded TTF fonts via `@epdf/core`; PDF/A-3 passthrough.
 
-Part of [xpdf](https://github.com/Yasirdora/xpdf). MIT © 2026 Yasirdora.
+Part of [epdf](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.

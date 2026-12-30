@@ -13,7 +13,7 @@ import {
   getFontMetrics,
   type FontMetrics,
   type StandardFontName,
-} from '@xpdf/core';
+} from '@epdf/core';
 
 export type FontSource = StandardFontName | Uint8Array | EmbeddedFont;
 

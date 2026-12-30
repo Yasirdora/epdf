@@ -1,8 +1,8 @@
 {
-  "name": "xpdf",
+  "name": "epdf",
   "private": true,
   "version": "0.0.0",
-  "description": "xpdf monorepo — the universal structured-document PDF engine.",
+  "description": "epdf monorepo — the universal structured-document PDF engine.",
   "type": "module",
   "workspaces": [
     "packages/*",
