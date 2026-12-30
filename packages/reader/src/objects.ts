@@ -47,6 +47,14 @@ export class Dict {
     if (value === undefined) return null;
     return value instanceof Ref ? (this.resolver?.resolve(value) ?? null) : value;
   }
+  /** The entry with the references inside its arrays followed, too: colour spaces and functions are nested lists of them. */
+  value(key: string): PdfValue {
+    return this.follow(this.entries.get(key) ?? null, 0);
+  }
+  private follow(value: PdfValue, depth: number): PdfValue {
+    const found = value instanceof Ref ? (this.resolver?.resolve(value) ?? null) : value;
+    return Array.isArray(found) && depth < 8 ? found.map((item) => this.follow(item, depth + 1)) : found;
+  }
   /** The entry as it is written, references and all. */
   raw(key: string): PdfValue | undefined {
     return this.entries.get(key);

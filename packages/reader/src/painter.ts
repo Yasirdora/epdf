@@ -226,6 +226,7 @@ export class Painter {
     state.miter = value.number('ML') ?? state.miter;
     state.strokeAlpha = value.number('CA') ?? state.strokeAlpha;
     state.fillAlpha = value.number('ca') ?? state.fillAlpha;
+    if (changesColors(value)) this.job.report('a transfer function changes the colours');
     const dash = value.array('D');
     if (dash) this.dash(dash[0], typeof dash[1] === 'number' ? dash[1] : 0);
     const font = value.array('Font');
@@ -281,11 +282,7 @@ export class Painter {
       });
     }
     if (stroke && !this.hidden) {
-      this.paint(this.state.stroke, this.state.strokeAlpha, (context) => {
-        place(context, matrix);
-        this.pen(context, matrix);
-        context.stroke(path);
-      });
+      this.paint(this.state.stroke, this.state.strokeAlpha, (context) => this.strokePath(context, path, matrix));
     }
     if (this.clip) {
       place(this.context, matrix);
@@ -294,16 +291,29 @@ export class Painter {
     }
   }
 
-  private pen(context: Context, matrix: Matrix): void {
+  /** Strokes a path given in user space. */
+  private strokePath(context: Context, path: Path2D, matrix: Matrix): void {
     const { state } = this;
-    // A line thinner than a pixel is drawn one pixel wide (8.4.3.2 for width 0): form lines must not vanish.
-    const scale = Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])) || 1;
-    context.lineWidth = Math.max(state.lineWidth, 1 / scale);
+    const [a, b, c, d] = matrix;
+    const widest = state.lineWidth * Math.max(Math.hypot(a, b), Math.hypot(c, d));
     context.lineCap = state.cap;
     context.lineJoin = state.join;
     context.miterLimit = Math.max(1, state.miter);
+    if (widest < 1 && !state.dash.length) {
+      // Thinner than a pixel: drawn one pixel wide (8.4.3.2 for width 0), because the lines of a form must not vanish.
+      const own = new Path2D();
+      own.addPath(path, dom(matrix));
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.setLineDash([]);
+      context.lineWidth = 1;
+      context.stroke(own);
+      return;
+    }
+    place(context, matrix);
     context.setLineDash(state.dash);
     context.lineDashOffset = state.dashStart;
+    context.lineWidth = Math.max(state.lineWidth, 1 / (Math.max(Math.hypot(a, b), Math.hypot(c, d)) || 1));
+    context.stroke(path);
   }
 
   /**
@@ -358,9 +368,12 @@ export class Painter {
   private fillTiles(layer: Context, pattern: Stream, matrix: Matrix, color: string): void {
     const { dict } = pattern;
     const box = dict.numbers('BBox');
-    const stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
-    const stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
+    let stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
+    let stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
     if (!box || !stepX || !stepY) throw new Error('a pattern has no size');
+    // A step far below a pixel would be a solid mass of cells; the cell itself then sets the pace.
+    if (stepX * Math.hypot(matrix[0], matrix[1]) < 1) stepX = Math.abs(box[2]! - box[0]!);
+    if (stepY * Math.hypot(matrix[2], matrix[3]) < 1) stepY = Math.abs(box[3]! - box[1]!);
     const pixels = (step: number, x: number, y: number): number => Math.min(3000, Math.max(1, Math.round(step * Math.hypot(x, y))));
     const width = pixels(stepX, matrix[0], matrix[1]);
     const height = pixels(stepY, matrix[2], matrix[3]);
@@ -433,6 +446,7 @@ export class Painter {
     const matrix = multiply(before ? multiply(state.matrix, before) : state.matrix, toMatrix(dict.numbers('Matrix')));
     const box = dict.numbers('BBox');
     const group = dict.dict('Group')?.name('S') === 'Transparency';
+    if (group && dict.dict('Group')!.bool('K')) this.job.report('a knockout group is drawn as an ordinary one');
     if (group && (state.fillAlpha < 1 || state.blend !== 'source-over' || state.mask)) {
       // The group is drawn on its own and then laid onto the page as one thing.
       const painter = this.child(this.job.createCanvas(this.canvas.width, this.canvas.height), this.base);
@@ -605,12 +619,10 @@ export class Painter {
     }
     if (mode % 4 === 1 || mode % 4 === 2) {
       this.paint(state.stroke, state.strokeAlpha, (context) => {
-        place(context, device);
-        this.pen(context, device);
         if (outlines) {
           const all = new Path2D();
           for (const { path, matrix } of outlines) all.addPath(path, dom(matrix));
-          context.stroke(all);
+          this.strokePath(context, all, device);
         } else for (const { glyph, matrix } of placed) this.systemGlyph(context, font, glyph, multiply(device, matrix), 'stroke');
       });
     }
@@ -637,17 +649,18 @@ export class Painter {
   }
 
   private systemGlyph(context: Context, { system }: Font, glyph: Glyph, matrix: Matrix, how: 'fill' | 'stroke'): void {
-    if (!glyph.text || glyph.text === ' ') return;
+    const sign = glyph.sign ?? glyph.text;
+    if (!sign || sign === ' ') return;
     context.font = `${system.italic ? 'italic ' : ''}${system.bold ? 'bold ' : ''}${EM}px ${system.family}`;
     // The file's own width counts: the letters are narrowed or widened to it.
     const wanted = (glyph.width / 1000) * EM;
-    const actual = context.measureText(glyph.text).width;
+    const actual = context.measureText(sign).width;
     const fit = wanted > 0 && actual > 0 ? wanted / actual : 1;
     place(context, multiply(matrix, [fit / EM, 0, 0, -1 / EM, 0, 0]));
-    if (how === 'fill') context.fillText(glyph.text, 0, 0);
+    if (how === 'fill') context.fillText(sign, 0, 0);
     else {
       context.lineWidth = (this.state.lineWidth * EM) / (this.state.fontSize || 1);
-      context.strokeText(glyph.text, 0, 0);
+      context.strokeText(sign, 0, 0);
     }
   }
 
@@ -672,6 +685,12 @@ export class Painter {
       }
     }
   }
+}
+
+/** TR and TR2: curves for a printing press; the usual entries leave everything as it is. */
+function changesColors(state: Dict): boolean {
+  const curve = state.get('TR2') ?? state.get('TR');
+  return curve !== null && !(curve instanceof Name);
 }
 
 const INLINE_SPACES: Record<string, string> = { G: 'DeviceGray', RGB: 'DeviceRGB', CMYK: 'DeviceCMYK', I: 'Indexed' };

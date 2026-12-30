@@ -271,11 +271,14 @@ function icc(profile: Stream, resolve: Resolve): ColorSpace {
 function indexed(args: PdfValue[], resolve: Resolve, read: ReadStream): ColorSpace {
   const base = resolve(args[1] ?? null);
   if (base.name === 'Indexed' || base.name === 'Pattern') fail('invalid indexed base');
-  const high = args[2];
-  if (typeof high !== 'number' || !Number.isInteger(high) || high < 0 || high > 255) fail('invalid hival');
+  if (typeof args[2] !== 'number' || args[2] < 0) fail('invalid hival');
+  const high = Math.min(255, Math.trunc(args[2]));
   const lookup = args[3];
-  const data = lookup instanceof Stream ? read(lookup) : lookup instanceof PdfString ? lookup.bytes : undefined;
-  if (!data || data.length < (high + 1) * base.components) fail('truncated palette');
+  const found = lookup instanceof Stream ? read(lookup) : lookup instanceof PdfString ? lookup.bytes : undefined;
+  if (!found) fail('missing palette');
+  // A palette that ends too early: the colours it doesn't have are black.
+  const data = new Uint8Array((high + 1) * base.components);
+  data.set(found.subarray(0, data.length));
   const ranges = base.decode(8);
   const palette: RGB[] = [];
   for (let i = 0; i <= high; i++) {
@@ -334,7 +337,7 @@ export function makeColorSpace(value: PdfValue, resources: Dict | undefined, rea
       if (name === 'I') name = 'Indexed';
       const next = (v: PdfValue) => resolve(v, defaults);
       function named(key: string): PdfValue {
-        const found = definitions?.get(key) ?? null;
+        const found = definitions?.value(key) ?? null;
         return Array.isArray(found) ? checkedArray(definitions!, key) : found;
       }
       switch (name) {

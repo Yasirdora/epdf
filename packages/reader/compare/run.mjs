@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * node compare/run.mjs <folder with PDFs> <folder for the results> [pages of each file] [part of a name]
+ * node compare/run.mjs <folder with PDFs> <folder for the results> [pages of each file] [parts of names, with commas]
  *
  * Draws every page with ePDF and with Mozilla's pdf.js in a real Chrome and
  * writes results.json, a summary, and a picture of every page that differs
@@ -18,7 +18,7 @@ import { build } from 'esbuild';
 
 const [folder, target, most = '3', only = ''] = process.argv.slice(2);
 if (!folder || !target) {
-  console.error('node compare/run.mjs <folder with PDFs> <folder for the results> [pages] [part of a name]');
+  console.error('node compare/run.mjs <folder with PDFs> <folder for the results> [pages] [parts of names, with commas]');
   process.exit(2);
 }
 const here = dirname(fileURLToPath(import.meta.url));
@@ -81,7 +81,7 @@ async function tab() {
   return { evaluate, close: async () => (await browser.call('Target.closeTarget', { targetId }), connection.close()) };
 }
 
-const names = readdirSync(folder).filter((name) => name.endsWith('.pdf') && name.includes(only)).sort();
+const names = readdirSync(folder).filter((name) => name.endsWith('.pdf') && only.split(',').some((part) => name.includes(part))).sort();
 const results = [];
 mkdirSync(target, { recursive: true });
 await Promise.all(Array.from({ length: Math.min(TABS, names.length) }, async () => {

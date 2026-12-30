@@ -19,6 +19,8 @@ export interface Glyph {
   proc?: Stream;
   /** what it means, as far as the file says */
   text: string;
+  /** the letter to draw when the font isn't in the file: what the encoding names, which can differ from what the text means */
+  sign?: string;
   /** vertical writing: the way from the horizontal origin to the vertical one, and the advance downwards */
   vertical?: { x: number; y: number; advance: number };
 }
@@ -156,8 +158,9 @@ class SimpleFont implements Font {
 
   private glyph(code: number): Glyph {
     const name = this.names[code];
-    const text = this.unicode?.texts.get(code) ?? textOfName(name) ?? '';
-    const glyph: Glyph = { width: this.width(code, name), space: code === 32, text };
+    const sign = textOfName(name);
+    const text = this.unicode?.texts.get(code) ?? sign;
+    const glyph: Glyph = { width: this.width(code, name), space: code === 32, text, ...(sign ? { sign } : {}) };
     if (this.type3) {
       const proc = name ? this.procs?.stream(name) : undefined;
       if (proc) glyph.proc = proc;
@@ -197,10 +200,15 @@ class SimpleFont implements Font {
     if (typeof given === 'number') return given;
     if (this.standard && !this.widths.length) {
       const metrics = getFontMetrics(this.standard);
-      if (!metrics.isLatin) return metrics.widthOfByte(code);
+      if (!metrics.isLatin) {
+        // Symbol and ZapfDingbats: the width belongs to the sign, wherever an encoding puts it.
+        const table = this.standard === 'Symbol' ? encodings.SymbolEncoding : encodings.ZapfDingbatsEncoding;
+        const own = name ? table.indexOf(name) : -1;
+        return metrics.widthOfByte(own < 0 ? code : own);
+      }
       const unicode = name ? encodings.unicodeOfGlyphName(name) : undefined;
       try {
-        return unicode === undefined ? 0 : metrics.widthOf(String.fromCodePoint(unicode));
+        return metrics.widthOf(unicode === undefined ? ' ' : String.fromCodePoint(unicode));
       } catch {
         return this.missing;
       }
@@ -225,6 +233,8 @@ function standardName(name: string): StandardFontName | undefined {
   if (/^symbol/i.test(plain)) return 'Symbol';
   return undefined;
 }
+
+const listOf = (value: PdfValue): PdfValue[] => (Array.isArray(value) ? value : []);
 
 class CompositeFont implements Font {
   readonly name: string;
@@ -255,8 +265,8 @@ class CompositeFont implements Font {
     this.standardWidth = own.number('DW') ?? 1000;
     const vertical = own.numbers('DW2');
     this.standardVertical = [vertical?.[0] ?? 880, vertical?.[1] ?? -1000];
-    this.readWidths(own.array('W') ?? []);
-    this.readVerticals(own.array('W2') ?? []);
+    this.readWidths(listOf(own.value('W')));
+    this.readVerticals(listOf(own.value('W2')));
     const gids = own.stream('CIDToGIDMap');
     this.gids = gids ? read(gids) : undefined;
     this.outlinesByCid = this.program?.kind === 'cff' && this.program.isCid;

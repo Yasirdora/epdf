@@ -14,6 +14,16 @@ export class Layers {
     if (config?.name('BaseState') === 'OFF') for (const group of this.known) this.off.add(group);
     for (const group of this.groups(config?.get('ON') ?? null)) this.off.delete(group);
     for (const group of this.groups(config?.get('OFF') ?? null)) this.off.add(group);
+    for (const rule of this.groups(config?.get('AS') ?? null)) if (rule.name('Event') === 'View') this.automatic(rule);
+  }
+
+  /** Groups that say themselves whether they are for the screen (8.11.4.4). */
+  private automatic(rule: Dict): void {
+    for (const group of this.groups(rule.get('OCGs'))) {
+      const state = group.dict('Usage')?.dict('View')?.name('ViewState');
+      if (state === 'OFF') this.off.add(group);
+      else if (state === 'ON') this.off.delete(group);
+    }
   }
 
   private groups(list: PdfValue): Dict[] {

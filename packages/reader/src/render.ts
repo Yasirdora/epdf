@@ -4,7 +4,7 @@ import { Layers } from './layers.js';
 import { Painter, type Canvas, type Job } from './painter.js';
 import type { Page, PdfFile } from './file.js';
 import { apply, multiply, pageMatrix, pageSize, toMatrix, type Matrix } from './matrix.js';
-import { Dict, Stream } from './objects.js';
+import { Dict, PdfString, Stream } from './objects.js';
 import { PictureReader } from './picture.js';
 import { contentStreams } from './update.js';
 
@@ -86,6 +86,7 @@ function* drawAnnotations(painter: Painter, file: PdfFile, page: Page): Generato
     } else if (!annotation.has('AP')) {
       const described = describe(annotation);
       if (described) yield* painter.form(described);
+      else if (isFilled(annotation)) painter.report('a filled field has no picture of its own');
       else if (HAS_TO_SHOW.has(annotation.name('Subtype') ?? '')) painter.report(`a comment (${annotation.name('Subtype')}) has no picture of its own`);
     }
   }
@@ -93,6 +94,12 @@ function* drawAnnotations(painter: Painter, file: PdfFile, page: Page): Generato
 
 /** Kinds whose content would be lost if they can't be drawn; links, widgets and pop-ups have nothing to show. */
 const HAS_TO_SHOW = new Set(['FreeText', 'Stamp', 'Ink', 'Line', 'Polygon', 'PolyLine', 'Redact']);
+
+function isFilled(annotation: Dict): boolean {
+  const kind = annotation.name('FT') ?? annotation.dict('Parent')?.name('FT');
+  const value = annotation.get('V') ?? annotation.dict('Parent')?.get('V') ?? null;
+  return annotation.name('Subtype') === 'Widget' && (kind === 'Tx' || kind === 'Ch') && value !== null && !(value instanceof PdfString && !value.bytes.length);
+}
 
 function appearance(annotation: Dict): Stream | undefined {
   const normal = annotation.dict('AP')?.get('N');

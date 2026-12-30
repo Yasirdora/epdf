@@ -102,7 +102,8 @@ export class CMap {
       else if (code > range.high) from = middle + 1;
       else return range.cid + code - range.low;
     }
-    return undefined;
+    // Some writers list their CIDs the way a ToUnicode map lists text.
+    return this.texts.get(code)?.charCodeAt(0);
   }
 
   /** The next code in a string: its value and its length in bytes. */
