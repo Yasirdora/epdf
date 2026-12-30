@@ -95,10 +95,8 @@ export function readSfnt(bytes: Uint8Array): FontProgram {
   const units = word(head, 18);
   let format = word(head, 50);
   const glyphCount = word(maxp, 4);
-  // Byte-swapped indexToLocFormat, confirmed by the long loca sentinel.
-  if (format === 256 && loca.length === 4 * (glyphCount + 1) && long(loca, glyphCount * 4) === data.length) {
-    format = 1;
-  }
+  // The offsets themselves decide: a font whose header names the wrong kind would lose half its glyphs.
+  if (format !== 1 && loca.length === 4 * (glyphCount + 1) && ascending(loca, data.length)) format = 1;
   check(units && glyphCount && format <= 1, 'bad TrueType header');
   const font = program({
     kind: 'truetype', glyphCount, matrix: [1 / units, 0, 0, 1 / units, 0, 0],
@@ -106,4 +104,15 @@ export function readSfnt(bytes: Uint8Array): FontProgram {
     ...glyf(data, loca, format === 1, glyphCount, width, shifted),
   });
   return { ...font, ...cmap(mapping, glyphCount) };
+}
+
+/** Do the 4-byte entries of a loca table rise from the start of glyf to its end, or close to it? */
+function ascending(loca: Uint8Array, end: number): boolean {
+  let last = 0;
+  for (let at = 0; at < loca.length; at += 4) {
+    const offset = long(loca, at);
+    if (offset < last || offset > end) return false;
+    last = offset;
+  }
+  return last > 0 && end - last < 4;
 }

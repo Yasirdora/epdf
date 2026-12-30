@@ -26,7 +26,7 @@ export interface Job {
   pictures: PictureReader;
   layers: Layers;
   fonts: Map<Dict, Font>;
-  glyphs: WeakMap<FontProgram, Map<number, Path2D>>;
+  glyphs: WeakMap<FontProgram, Map<number, Path2D & { drawn?: boolean }>>;
   createCanvas(width: number, height: number): Canvas;
   report: Report;
   /** forms, glyphs and patterns being drawn right now: one that contains itself ends here */
@@ -66,6 +66,7 @@ export class Painter {
 
   constructor(private readonly job: Job, readonly canvas: Canvas, private readonly base: Matrix) {
     this.context = canvas.getContext('2d') as Context;
+    this.context.save();
     this.home = base;
   }
 
@@ -89,6 +90,9 @@ export class Painter {
     while (this.stack.length) this.restore();
     this.state = firstState();
     this.marks.length = 0;
+    // The clip of a page that never saved its state ends here too.
+    this.context.restore();
+    this.context.save();
   }
 
   *content(bytes: Uint8Array, resources: Dict): Generator<void> {
@@ -700,6 +704,7 @@ export class Painter {
     const mode = state.textMode;
     const device = this.device();
     if (mode === 3) return;
+    if (font.program) this.checkSigns(font, font.program, placed);
     const outlines = font.program && placed.map(({ glyph, matrix }) => ({ path: this.outline(font.program!, glyph.gid ?? 0), matrix: multiply(matrix, font.program!.matrix as Matrix) }));
     if (mode % 4 === 0 || mode % 4 === 2) {
       this.paint(state.fill, state.fillAlpha, (context) => {
@@ -727,6 +732,15 @@ export class Painter {
     }
   }
 
+  /** A letter that comes out empty must not go unnoticed. */
+  private checkSigns(font: Font, program: FontProgram, placed: Array<{ glyph: Glyph }>): void {
+    for (const { glyph } of placed) {
+      const gid = glyph.gid ?? 0;
+      if (program.damaged(gid)) this.job.report(`the font ${font.name} has damaged signs`);
+      else if (glyph.width > 0 && VISIBLE.test(glyph.text) && !this.outline(program, gid).drawn) this.job.report(`the font ${font.name} has no picture of "${glyph.text}"`);
+    }
+  }
+
   private endText(): void {
     if (!this.textClip) return;
     this.context.setTransform(1, 0, 0, 1, 0, 0);
@@ -734,11 +748,14 @@ export class Painter {
     this.textClip = undefined;
   }
 
-  private outline(program: FontProgram, gid: number): Path2D {
+  private outline(program: FontProgram, gid: number): Path2D & { drawn?: boolean } {
     let glyphs = this.job.glyphs.get(program);
     if (!glyphs) this.job.glyphs.set(program, (glyphs = new Map()));
     let path = glyphs.get(gid);
-    if (!path) glyphs.set(gid, (path = toPath(program.outline(gid))));
+    if (!path) {
+      const outline = program.outline(gid);
+      glyphs.set(gid, (path = Object.assign(toPath(outline), { drawn: outline.length > 0 })));
+    }
     return path;
   }
 
@@ -782,6 +799,8 @@ export class Painter {
     }
   }
 }
+
+const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
 /** TR and TR2: curves for a printing press; the usual entries leave everything as it is. */
 function changesColors(state: Dict): boolean {

@@ -14,6 +14,8 @@ export interface FontProgram {
   readonly glyphCount: number;
   readonly isCid: boolean;
   outline(gid: number): Outline;
+  /** True for a glyph whose data can't be read: its outline is empty, but shouldn't be. */
+  damaged(gid: number): boolean;
   advance(gid: number): number | undefined;
   nameOf(gid: number): string | undefined;
   byName(name: string): number;

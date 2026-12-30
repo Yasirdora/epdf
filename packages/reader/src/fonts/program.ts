@@ -12,6 +12,8 @@ export function matrix(values: number[]): Matrix {
 export interface Glyph {
   path: Outline;
   width?: number;
+  /** its instructions make no sense; the path is empty */
+  damaged?: boolean;
 }
 
 interface Source {
@@ -33,7 +35,7 @@ export function program(source: Source): FontProgram {
     if (!valid(gid, glyphCount)) return { path: [] };
     const hit = cache.get(gid);
     if (hit) return hit;
-    const result = recover<Glyph>(() => source.read(gid), { path: [] });
+    const result = recover<Glyph>(() => source.read(gid), { path: [], damaged: true });
     // Limit retained outlines even when many glyphs expand the same subroutines.
     size += result.path.length;
     if (size > 2_000_000) {
@@ -49,6 +51,7 @@ export function program(source: Source): FontProgram {
   return {
     kind, matrix, glyphCount, isCid: !!source.byCid,
     outline: gid => glyph(gid).path.slice(),
+    damaged: gid => glyph(gid).damaged ?? false,
     advance: gid => valid(gid, glyphCount)
       ? (source.advance ? source.advance(gid) : glyph(gid).width) : undefined,
     nameOf: gid => valid(gid, glyphCount) ? source.nameOf(gid) : undefined,

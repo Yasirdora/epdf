@@ -39,6 +39,8 @@ interface Accent {
   mark: number;
 }
 
+const NEEDS_OPERANDS = new Set([5, 6, 7, 8, 24, 25, 26, 27, 30, 31]);
+
 class CharString {
   private stack: number[] = [];
   private arithmetic = new Arithmetic();
@@ -223,6 +225,8 @@ class CharString {
   private draw(op: number, input: Reader): void {
     const v = this.stack;
     const n = v.length;
+    // Some writers leave a drawing operator without operands behind, often right before endchar.
+    if (!n && NEEDS_OPERANDS.has(op)) return;
     switch (op) {
       case 1: case 3: case 18: case 19: case 20: case 23:
         this.readWidth(op);

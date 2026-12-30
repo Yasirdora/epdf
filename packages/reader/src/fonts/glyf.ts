@@ -155,10 +155,25 @@ function contour(path: Outline, points: Point[], begin: number, end: number): vo
 export function glyf(data: Uint8Array, loca: Uint8Array, wide: boolean, count: number,
   width: (gid: number) => number | undefined, shifted = false) {
   const offset = (i: number) => wide ? long(loca, 4 * i) : 2 * word(loca, 2 * i);
+  let sorted: number[] | undefined;
+  function following(at: number): number {
+    sorted ??= Array.from({ length: count + 1 }, (_, i) => offset(i)).sort((a, b) => a - b);
+    let low = 0;
+    let high = sorted.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (sorted[mid]! > at) high = mid;
+      else low = mid + 1;
+    }
+    return Math.min(sorted[low] ?? data.length, data.length);
+  }
+
   function glyph(gid: number): Reader {
     check(valid(gid, count));
     const at = offset(gid);
-    const length = offset(gid + 1) - at;
+    const next = offset(gid + 1);
+    // Glyphs stored out of order: each one reaches to the next higher offset.
+    const length = (next < at ? following(at) : next) - at;
     if (!shifted || !length) return new Reader(slice(data, at, length));
     // The loss may be before or after this glyph. Accept only one
     // plausible header and check the decoded points against its bounds.
