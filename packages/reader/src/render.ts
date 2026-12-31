@@ -68,6 +68,7 @@ export async function renderPage(file: PdfFile, page: Page, options: RenderOptio
 
 function* drawPage(painter: Painter, job: Job, page: Page): Generator<void> {
   const { file } = job;
+  if (page.dict.repeated) painter.report('the page names an entry twice with different values; other readers may show the other one');
   const parts: Uint8Array[] = [];
   let size = 0;
   for (const stream of contentStreams(file, page.dict)) {

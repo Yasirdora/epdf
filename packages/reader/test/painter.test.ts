@@ -45,6 +45,11 @@ it('takes a blend mode only from the list of blend modes', async () => {
   expect(fill!.blend).toBe('source-over');
 });
 
+it('tells when a page names its content twice: another reader may show the other one', async () => {
+  const data = pdf({ replace: { 3: '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Contents 6 0 R >>', 6: stream(square) } });
+  expect((await draw(data)).missing).toEqual(['the page names an entry twice with different values; other readers may show the other one']);
+});
+
 // ---- letters
 
 const text = (font: string, shown: string, more: Record<number, string> = {}) => page(`BT /F1 10 Tf ${shown} Tj ET`, '/Font << /F1 6 0 R >>', { 6: font, ...more });

@@ -45,6 +45,8 @@ export interface Resolver {
 
 export class Dict {
   readonly entries = new Map<string, PdfValue>();
+  /** True when the file gave a key twice, with different values. The first one counts here; other readers take the last. */
+  repeated = false;
   constructor(private readonly resolver?: Resolver) {}
 
   /** The entry with references followed; null when it is not there. */

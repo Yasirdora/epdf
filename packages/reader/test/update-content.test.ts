@@ -102,6 +102,22 @@ it('leaves content and resources alone that pages share', () => {
   expect([...next.pages[0]!.resources!.dict('XObject')!.entries.keys()]).toEqual(['Old', 'ePDF2']);
 });
 
+it('copies the numbers of a page exactly, and none with an exponent', () => {
+  const page = '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /MediaBox [0 0 595.3039370079 841.8897637795] /UserUnit 0.0000001 >>';
+  const next = draw(new PdfFile(pdf({ replace: { 3: page } })));
+  const written = Buffer.from(serialize(next.object(3))).toString('latin1');
+  expect(written).toContain('[0 0 595.3039370079 841.8897637795]');
+  expect(written).toContain('/UserUnit 0.0000001\n');
+  expect(Buffer.from(serialize([1e21, -2.5e-7, NaN])).toString('latin1')).toBe('[1000000000000000000000 -0.00000025 0]');
+});
+
+it('refuses a page that names an entry twice with different values, where readers disagree which one counts', () => {
+  const twice = '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Contents 6 0 R /Rotate 0 /Rotate 0 >>';
+  const file = new PdfFile(pdf({ replace: { 3: twice, 4: '<< /Type /Page /Parent 2 0 R /Parent 2 0 R >>', 6: stream('n') } }));
+  expect(() => draw(file)).toThrow(/twice/);
+  expect(trace(content(draw(file, 1), 1))).toHaveLength(1);
+});
+
 it('refuses a file whose object numbers leave no room for new ones', () => {
   const data = Buffer.from(pdf()).toString('latin1').replace('/Size 6 ', '/Size 9007199254740992 ');
   const file = new PdfFile(bytes(data));

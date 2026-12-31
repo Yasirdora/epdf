@@ -99,6 +99,8 @@ export class Update {
 
   private change(page: Page): PageChange {
     if (!page.ref) throw new Error('update: this page is not an object of its own; adding to it is not supported');
+    // The page is written anew from what was read, and that holds one of the two.
+    if (page.dict.repeated) throw new Error('update: the page names an entry twice with different values; readers disagree which one counts');
     let change = this.pages.get(page.ref.num);
     if (!change) {
       this.pages.set(page.ref.num, (change = { page, dict: copy(page.dict), drawn: [], annotations: [] }));
@@ -331,7 +333,7 @@ export function serialize(value: PdfValue): Uint8Array {
 
 function write(value: PdfValue, out: Output): void {
   if (value === null || typeof value === 'boolean') out.text(String(value));
-  else if (typeof value === 'number') out.text(precise(value));
+  else if (typeof value === 'number') out.text(numberText(value));
   else if (value instanceof Name) out.text(nameText(value.name));
   else if (value instanceof Ref) out.text(`${value.num} ${value.gen} R`);
   else if (value instanceof PdfString) out.text(`<${[...value.bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}>`);
@@ -361,8 +363,19 @@ function write(value: PdfValue, out: Output): void {
 const nameText = (name: string): string =>
   '/' + name.replace(/[^!-~]|[#()<>[\]{}/%]/g, (char) => '#' + (char.charCodeAt(0) & 255).toString(16).padStart(2, '0'));
 
-/** Six decimals: a matrix needs more of them than a position. */
-const precise = (value: number): string => (Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/\.?0+$/, ''));
+/** Six decimals for a matrix of our own: it needs more of them than a position. */
+const precise = (value: number): string => (Number.isInteger(value) ? numberText(value) : value.toFixed(6).replace(/\.?0+$/, ''));
+
+/**
+ * A number exactly as it was read: a copied page must keep its size to the last digit.
+ * Never with an exponent, which PDF doesn't know.
+ */
+function numberText(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const text = String(value);
+  if (!text.includes('e')) return text;
+  return Math.abs(value) < 1 ? value.toFixed(20).replace(/\.?0+$/, '') : BigInt(Math.trunc(value)).toString();
+}
 
 const endsWithNewline = (bytes: Uint8Array): boolean => bytes[bytes.length - 1] === 10 || bytes[bytes.length - 1] === 13;
 

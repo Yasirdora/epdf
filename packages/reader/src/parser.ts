@@ -263,7 +263,9 @@ export class Parser {
         continue;
       }
       if (value === CLOSE_ARRAY) continue;
-      if (!dict.entries.has(key.name)) dict.entries.set(key.name, value as PdfValue);
+      const before = dict.entries.get(key.name);
+      if (before === undefined) dict.entries.set(key.name, value as PdfValue);
+      else if (!sameSimpleValue(before, value as PdfValue)) dict.repeated = true;
     }
   }
 
@@ -271,5 +273,8 @@ export class Parser {
     this.at -= word.word.length;
   }
 }
+
+/** Equal numbers, names and references; anything larger counts as different. */
+const sameSimpleValue = (a: PdfValue, b: PdfValue): boolean => a === b || (a instanceof Ref && b instanceof Ref && a.num === b.num && a.gen === b.gen);
 
 const isEndOfObject = ({ word }: Word): boolean => word === 'endobj' || word === 'stream' || word === 'endstream';
