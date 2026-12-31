@@ -105,3 +105,19 @@ export class Stream {
 }
 
 export const isName = (value: PdfValue | undefined, name: string): boolean => value instanceof Name && value.name === name;
+
+export function dictOf(entries: Record<string, PdfValue>): Dict {
+  const dict = new Dict();
+  for (const [key, value] of Object.entries(entries)) dict.entries.set(key, value);
+  return dict;
+}
+
+/** An entry of a form field or of one of the fields above it, which hand their entries down (12.7.4.1); null when none has it. */
+export function inherited(dict: Dict, key: string): PdfValue {
+  let node: Dict | undefined = dict;
+  for (let i = 0; node && i < 20; i++, node = node.dict('Parent')) if (node.has(key)) return node.get(key);
+  return null;
+}
+
+/** One byte for each character: the text of operators and of names. */
+export const latin1Bytes = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));

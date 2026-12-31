@@ -6,7 +6,7 @@ import type { Page, PdfFile } from './file.js';
 import { apply, multiply, pageMatrix, pageSize, toMatrix, type Matrix } from './matrix.js';
 import { Dict, PdfString, Stream } from './objects.js';
 import { PictureReader } from './picture.js';
-import { contentStreams } from './update.js';
+import { contentStreams, joinContent } from './content.js';
 
 export interface RenderOptions {
   /** pixels for each point; 1 when left out */
@@ -45,30 +45,17 @@ export async function renderPage(file: PdfFile, page: Page, options: RenderOptio
 }
 
 function* drawPage(painter: Painter, file: PdfFile, page: Page): Generator<void> {
-  // The streams are one content: an operator's operands may stand in the stream before.
   const parts: Uint8Array[] = [];
   for (const stream of contentStreams(file, page.dict)) {
     try {
-      parts.push(file.data(stream), NEWLINE);
+      parts.push(file.data(stream));
     } catch (error) {
       painter.report(`a part of the page can't be read (${error instanceof Error ? error.message : 'unknown'})`);
     }
   }
-  yield* painter.content(joined(parts), page.resources ?? new Dict());
+  yield* painter.content(joinContent(parts), page.resources ?? new Dict());
   painter.reset();
   yield* drawAnnotations(painter, file, page);
-}
-
-const NEWLINE = Uint8Array.of(10);
-
-function joined(parts: Uint8Array[]): Uint8Array {
-  const all = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    all.set(part, at);
-    at += part.length;
-  }
-  return all;
 }
 
 /** Filled fields, stamps, notes: each brings its own little drawing (12.5.5). */

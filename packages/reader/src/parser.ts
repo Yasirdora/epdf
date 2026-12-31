@@ -31,6 +31,9 @@ type Inner = Token | typeof CLOSE_ARRAY | typeof CLOSE_DICT;
 const DEEPEST = 200;
 
 export class Parser {
+  /** The brackets that the end of the input left open, in the order that closes them: `)]>>`. */
+  unclosed = '';
+
   constructor(readonly bytes: Uint8Array, public at = 0, private readonly resolver?: Resolver, readonly end = bytes.length) {}
 
   skipSpace(): void {
@@ -203,6 +206,7 @@ export class Parser {
       }
       out.push(byte);
     }
+    if (at >= end) this.unclosed += ')'.repeat(depth);
     this.at = at + 1;
     return new PdfString(Uint8Array.from(out));
   }
@@ -222,6 +226,7 @@ export class Parser {
       }
     }
     if (half >= 0) out.push(half * 16);
+    if (at >= end) this.unclosed += '>';
     this.at = at + 1;
     return new PdfString(Uint8Array.from(out));
   }
@@ -231,6 +236,7 @@ export class Parser {
     if (depth > DEEPEST) throw new Error('parser: nested too deeply');
     for (;;) {
       const item = this.read(depth + 1);
+      if (item === END) this.unclosed += ']';
       if (item === END || item === CLOSE_ARRAY || item === CLOSE_DICT) return items;
       if (item instanceof Word) {
         if (isEndOfObject(item)) return this.giveBack(item), items;
@@ -245,10 +251,12 @@ export class Parser {
     if (depth > DEEPEST) throw new Error('parser: nested too deeply');
     for (;;) {
       const key = this.read(depth + 1);
+      if (key === END) this.unclosed += '>>';
       if (key === END || key === CLOSE_DICT) return dict;
       if (key instanceof Word && isEndOfObject(key)) return this.giveBack(key), dict;
       if (!(key instanceof Name)) continue;
       const value = this.read(depth + 1);
+      if (value === END) this.unclosed += '>>';
       if (value === END || value === CLOSE_DICT) return dict;
       if (value instanceof Word) {
         if (isEndOfObject(value)) return this.giveBack(value), dict;

@@ -448,18 +448,22 @@ export class PdfFile implements Resolver {
 
   private findPages(): Page[] {
     const found: Page[] = [];
-    const seen = new Set<Dict>();
+    // A node of the tree is walked once, so a tree that leads back into itself ends. A page may stand in it
+    // more than once, and then it is shown as often: every reader counts it that way.
+    const walked = new Set<Dict>();
     const walk = (node: PdfValue | undefined, inherited: Dict, depth: number): void => {
       const dict = this.resolve(node);
-      if (!(dict instanceof Dict) || seen.has(dict) || depth > 100 || found.length > 100000) return;
-      seen.add(dict);
+      if (!(dict instanceof Dict) || depth > 100 || found.length > 100000) return;
+      const kids = dict.get('Kids');
+      const isNode = Array.isArray(kids) && !isName(dict.get('Type'), 'Page');
+      if (isNode && walked.has(dict)) return;
+      if (isNode) walked.add(dict);
       const own = new Dict(this);
       for (const key of INHERITED) {
         const value = dict.raw(key) ?? inherited.raw(key);
         if (value !== undefined) own.entries.set(key, value);
       }
-      const kids = dict.get('Kids');
-      if (Array.isArray(kids) && !isName(dict.get('Type'), 'Page')) for (const kid of kids) walk(kid, own, depth + 1);
+      if (isNode) for (const kid of kids) walk(kid, own, depth + 1);
       else found.push(makePage(node instanceof Ref ? node : undefined, dict, own));
     };
     walk(this.root?.raw('Pages'), new Dict(this), 0);

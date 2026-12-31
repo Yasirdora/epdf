@@ -1,5 +1,5 @@
 import { PdfFile } from '../../src/file.js';
-import { contentStreams } from '../../src/update.js';
+import { contentStreams } from '../../src/content.js';
 
 export const bytes = (text: string) => Buffer.from(text, 'latin1');
 export const stream = (data: string, entries = '', length = data.length) =>

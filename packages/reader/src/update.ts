@@ -6,18 +6,46 @@
  */
 import { deflate } from '@epdf/core';
 import { md5 } from './crypt/md5.js';
-import type { Page, PdfFile } from './file.js';
+import { contentRefs, joinContent, looseEnds, type Loose } from './content.js';
+import { LARGEST } from './filters.js';
+import { PdfFile, type Page } from './file.js';
 import type { Matrix } from './matrix.js';
-import { Dict, Name, PdfString, Ref, Stream, type PdfValue } from './objects.js';
-import { END, Parser, Word } from './parser.js';
+import { Dict, Name, PdfString, Ref, Stream, dictOf, latin1Bytes, type PdfValue } from './objects.js';
+
+/** One more than the highest object number a reader has to accept (ISO 32000-2, Annex C). */
+const MOST_OBJECTS = 8388608;
+/** Readers keep a few dozen nested graphics states; a page far beyond that is not one to add to. */
+const DEEPEST_STATES = 10000;
+const SPACE = 32;
+const EMPTY = new Uint8Array(0);
+
+interface PageChange {
+  page: Page;
+  /** the page's dictionary as it will be written */
+  dict: Dict;
+  /** operators that draw the added forms, after the page's own content */
+  drawn: string[];
+  annotations: Ref[];
+  content?: PageContent;
+}
+
+interface PageContent {
+  /** the entries of /Contents, and the data of each */
+  refs: PdfValue[];
+  parts: Uint8Array[];
+  loose: Loose;
+}
 
 export class Update {
   private readonly changed = new Map<number, { gen: number; body: Uint8Array }>();
-  private readonly pages = new Map<Page, { dict: Dict; before: Ref; after: string[] }>();
+  /** by object number: a page that stands twice in the tree is one object, changed once */
+  private readonly pages = new Map<number, PageChange>();
   private next: number;
 
   constructor(private readonly file: PdfFile) {
     if (file.encrypted) throw new Error('update: adding to an encrypted PDF is not supported');
+    // New objects are numbered after the last one. Numbers beyond what readers accept (Annex C) would collide or be dropped.
+    if (!(file.size < MOST_OBJECTS)) throw new Error('update: the object numbers of this PDF are too large to add to it');
     this.next = file.size;
   }
 
@@ -41,52 +69,129 @@ export class Update {
   }
 
   /**
-   * Draws a form on top of a page. The page's own content is wrapped in q and Q,
+   * Draws a form on top of a page's content. That content is wrapped in q and Q,
    * so nothing it leaves behind (a moved origin, a clip) reaches the form.
    */
   draw(page: Page, form: Ref, matrix: Matrix): void {
-    if (!page.ref) throw new Error('update: this page is not an object of its own; adding to it is not supported');
-    let state = this.pages.get(page);
-    if (!state) {
-      state = { dict: copy(page.dict), before: this.stream({}, latin1('q\n')), after: [] };
-      this.pages.set(page, state);
-    }
-    const resources = copy(this.file.resolve(state.dict.raw('Resources') ?? null) ?? page.resources ?? null);
-    if (!resources.entries.size && page.resources) for (const [key, value] of page.resources.entries) resources.entries.set(key, value);
+    const change = this.change(page);
+    // Read now: a page that can't be added to says so here, before anything is written.
+    this.contentOf(page);
+    // Resources that come from the page tree are copied into the page: the tree itself stays as it is.
+    const resources = copy(this.file.resolve(change.dict.raw('Resources') ?? null) ?? page.resources ?? null);
     const forms = copy(this.file.resolve(resources.raw('XObject')));
     let name = `ePDF${forms.entries.size + 1}`;
     while (forms.has(name)) name += '_';
     forms.entries.set(name, form);
     resources.entries.set('XObject', forms);
-    state.dict.entries.set('Resources', resources);
-    state.after.push(`q ${matrix.map(precise).join(' ')} cm /${name} Do Q`);
+    change.dict.entries.set('Resources', resources);
+    change.drawn.push(`q ${matrix.map(precise).join(' ')} cm /${name} Do Q`);
+  }
+
+  /** Adds an annotation to a page, above those it has. The page's content stays as it is. */
+  annotate(page: Page, annotation: Dict): Ref {
+    const change = this.change(page);
+    const own = copy(annotation);
+    own.entries.set('P', page.ref!);
+    const ref = this.add(own);
+    change.annotations.push(ref);
+    return ref;
+  }
+
+  private change(page: Page): PageChange {
+    if (!page.ref) throw new Error('update: this page is not an object of its own; adding to it is not supported');
+    let change = this.pages.get(page.ref.num);
+    if (!change) {
+      this.pages.set(page.ref.num, (change = { page, dict: copy(page.dict), drawn: [], annotations: [] }));
+    }
+    return change;
   }
 
   /** The whole file: the original, then everything that is new. */
   bytes(): Uint8Array {
-    for (const [page, { dict, before, after }] of this.pages) {
-      const own = contentRefs(page.dict);
-      const end = 'Q '.repeat(1 + this.openStates(page)) + '\n' + after.join('\n') + '\n';
-      dict.entries.set('Contents', [before, ...own, this.stream({}, latin1(end))]);
+    for (const { page, dict, drawn, annotations } of this.pages.values()) {
+      if (drawn.length) dict.entries.set('Contents', this.wrapped(page, drawn));
+      if (annotations.length) {
+        // A list of its own for this page: the old one may be an object that other pages share.
+        const before = page.dict.get('Annots');
+        dict.entries.set('Annots', [...(Array.isArray(before) ? before : []), ...annotations]);
+      }
       this.replace(page.ref!, dict);
     }
     this.pages.clear();
-    return this.file.repaired ? this.whole() : this.appended();
+    const result = this.file.repaired ? this.whole() : this.appended();
+    this.check(result);
+    return result;
   }
 
-  /** How many graphics states the page's content opens and never closes. */
-  private openStates(page: Page): number {
-    let open = 0;
-    for (const stream of contentStreams(this.file, page.dict)) {
-      const parser = new Parser(this.file.data(stream));
-      for (let token = parser.next(); token !== END; token = parser.next()) {
-        if (!(token instanceof Word)) continue;
-        if (token.word === 'q') open++;
-        else if (token.word === 'Q' && open) open--;
-        else if (token.word === 'ID') skipInlinePicture(parser);
-      }
+  /**
+   * Reads the result as a reader will, before anyone else gets it. It has to open
+   * without a search and with the pages it had. Where the original had to be
+   * searched itself, every object of it has to read as before: such a file can
+   * end in the middle of an object, which then takes what is added for its own.
+   */
+  private check(result: Uint8Array): void {
+    const { file } = this;
+    const refuse = (): never => {
+      throw new Error('update: this PDF is too damaged to add to it without changing it');
+    };
+    const next = attempt(() => new PdfFile(result));
+    if (!next || next.repaired || next.pages.length !== file.pages.length) return refuse();
+    if (!file.repaired) return;
+    for (const [num] of file.index()) {
+      if (!this.changed.has(num) && !sameObject(attempt(() => file.object(num)) ?? null, attempt(() => next.object(num)) ?? null)) refuse();
     }
-    return Math.min(open, 500);
+  }
+
+  /**
+   * False for a page whose content can't be read to its end: what would be drawn
+   * after it could land anywhere, or nowhere. An annotation can still be added.
+   */
+  canDrawOn(page: Page): boolean {
+    try {
+      this.contentOf(page);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The page's content, read once, and what it leaves open. */
+  private contentOf(page: Page): PageContent {
+    const change = this.change(page);
+    if (change.content) return change.content;
+    const refs = contentRefs(page.dict);
+    let size = 0;
+    const parts = refs.map((ref) => {
+      const stream = this.file.resolve(ref);
+      const part = stream instanceof Stream ? this.file.data(stream) : EMPTY;
+      if ((size += part.length) > LARGEST) throw new Error('update: the content of the page is larger than any page needs');
+      return part;
+    });
+    const loose = looseEnds(joinContent(parts));
+    if (loose.states > DEEPEST_STATES) throw new Error('update: the page opens more graphics states than any reader keeps');
+    return (change.content = { refs, parts, loose });
+  }
+
+  /**
+   * The page's content between a q and as many Q as it needs, then the forms.
+   * The page's own streams are used as they are, with one exception: a Q that
+   * closes a state the page never opened. Readers ignore it, but behind our q
+   * it would close ours, so the stream it stands in is written anew without it.
+   */
+  private wrapped(page: Page, drawn: string[]): PdfValue[] {
+    const { refs, parts, loose } = this.contentOf(page);
+    let start = 0;
+    const own = refs.map((ref, i) => {
+      const part = parts[i]!;
+      const strays = loose.strayRestores.filter((at) => at >= start && at < start + part.length).map((at) => at - start);
+      start += part.length + 1;
+      if (!strays.length) return ref;
+      const mended = part.slice();
+      for (const at of strays) mended[at] = SPACE;
+      return this.stream({}, mended);
+    });
+    const end = `${loose.closing}\n${'Q '.repeat(1 + loose.states)}\n${drawn.join('\n')}\n`;
+    return [this.stream({}, latin1Bytes('q\n')), ...own, this.stream({}, latin1Bytes(end))];
   }
 
   private appended(): Uint8Array {
@@ -193,44 +298,24 @@ function* runs(rows: Map<number, Row>): Iterable<[first: number, run: Row[]]> {
   if (run.length) yield [first, run];
 }
 
-// ---- a page's content
-
-function contentRefs(dict: Dict): PdfValue[] {
-  const raw = dict.raw('Contents');
-  if (raw === undefined || raw === null) return [];
-  const value = dict.get('Contents');
-  return Array.isArray(value) ? value : [raw];
-}
-
-export function contentStreams(file: PdfFile, dict: Dict): Stream[] {
-  return contentRefs(dict).map((item) => file.resolve(item)).filter((item): item is Stream => item instanceof Stream);
-}
-
-/** After ID and one space come raw bytes until EI stands alone (8.9.7). Returns them. */
-export function skipInlinePicture(parser: Parser): Uint8Array {
-  const { bytes, end } = parser;
-  const from = parser.at + 1;
-  const space = (at: number): boolean => at >= end || bytes[at]! === 32 || (bytes[at]! >= 9 && bytes[at]! <= 13) || bytes[at] === 0;
-  for (let at = from; at + 1 < end; at++) {
-    if (bytes[at] !== 69 || bytes[at + 1] !== 73 || !space(at + 2) || !(space(at - 1) || at === from)) continue;
-    // EI can stand in the picture's own bytes; real content that follows is plain text.
-    let text = true;
-    for (let i = at + 2; i < Math.min(end, at + 12); i++) if (bytes[i]! > 126 || (bytes[i]! < 32 && !space(i))) text = false;
-    if (!text) continue;
-    parser.at = at + 2;
-    return bytes.subarray(from, space(at - 1) && at > from ? at - 1 : at);
-  }
-  parser.at = end;
-  return bytes.subarray(from, end);
-}
-
 // ---- writing objects
 
-export function dictOf(entries: Record<string, PdfValue>): Dict {
-  const dict = new Dict();
-  for (const [key, value] of Object.entries(entries)) dict.entries.set(key, value);
-  return dict;
+function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
 }
+
+function sameObject(a: PdfValue, b: PdfValue): boolean {
+  if (a instanceof Stream || b instanceof Stream) {
+    return a instanceof Stream && b instanceof Stream && sameBytes(a.raw, b.raw) && sameBytes(serialize(a.dict), serialize(b.dict));
+  }
+  return sameBytes(serialize(a), serialize(b));
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 function copy(value: PdfValue): Dict {
   const dict = new Dict();
@@ -279,7 +364,6 @@ const nameText = (name: string): string =>
 /** Six decimals: a matrix needs more of them than a position. */
 const precise = (value: number): string => (Number.isInteger(value) ? String(value) : value.toFixed(6).replace(/\.?0+$/, ''));
 
-const latin1 = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const endsWithNewline = (bytes: Uint8Array): boolean => bytes[bytes.length - 1] === 10 || bytes[bytes.length - 1] === 13;
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -299,7 +383,7 @@ class Output {
     this.size += part.length;
   }
   text(text: string): void {
-    if (text) this.push(latin1(text));
+    if (text) this.push(latin1Bytes(text));
   }
   done(): Uint8Array {
     const all = new Uint8Array(this.size);

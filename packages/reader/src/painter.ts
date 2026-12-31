@@ -15,7 +15,7 @@ import { halve, type PictureReader, type Pixels } from './picture.js';
 import { makeShading, type Shading } from './shading.js';
 import { BLACK, CAPS, JOINS, blendOf, firstState, type Paint, type State } from './state.js';
 import { fillGradient, fillShading, gradientOf } from './shade.js';
-import { skipInlinePicture } from './update.js';
+import { inlinePicture } from './content.js';
 
 export type Canvas = HTMLCanvasElement | OffscreenCanvas;
 export type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -646,7 +646,7 @@ export class Painter {
   private inlinePicture(parser: Parser): void {
     const dict = new Dict();
     for (let key = parser.next(); key !== END && !(key instanceof Word); key = parser.next()) if (key instanceof Name) dict.entries.set(key.name, parser.value());
-    const data = skipInlinePicture(parser);
+    const { data } = inlinePicture(parser);
     for (const [short, long] of Object.entries(INLINE_KEYS)) if (dict.has(short)) dict.entries.set(long, dict.raw(short)!);
     const space = dict.raw('ColorSpace');
     if (space instanceof Name) dict.entries.set('ColorSpace', this.resource('ColorSpace', space) ?? Name.of(INLINE_SPACES[space.name] ?? space.name));

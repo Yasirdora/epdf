@@ -1,7 +1,7 @@
 import { deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { PdfFile } from '../src/file.js';
-import { contentStreams } from '../src/update.js';
+import { contentStreams } from '../src/content.js';
 import { pdf, stream } from './helpers/pdf.js';
 
 it('opens and decodes 300 seeded mutations or reports a useful error', () => {
