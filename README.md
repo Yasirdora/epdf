@@ -136,6 +136,8 @@ npm run dev -w @epdf/studio
 
 This is an npm workspaces monorepo; each package is built with tsup. The packages import each other's `dist`, so build before you test. `scripts/` holds Python checks that read example PDFs with pypdf.
 
+Seven of the reader's tests compare letters with the fonts that come with macOS. They are skipped where those fonts are missing, so the CI workflow, which runs on Linux, runs 859 of the 866.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to make a change, [SECURITY.md](SECURITY.md) for how to report a vulnerability, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## License
