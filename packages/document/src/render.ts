@@ -1,5 +1,5 @@
 /**
- * Renderer: placements → @xpdf/core drawing calls.
+ * Renderer: placements → @epdf/core drawing calls.
  *
  * Pure function of the paginator's output — the same PageLayout[] always
  * produces the same bytes (core build is deterministic: own deflate, no
@@ -11,7 +11,7 @@ import {
   type DocumentOptions,
   type FontRef,
   type OutlineItem,
-} from '@xpdf/core';
+} from '@epdf/core';
 import type { FontRegistry } from './measurer.js';
 import type { PageGeometry } from './paginator.js';
 import type { LayoutLine, PageLayout, Placement, Slice } from './types.js';
@@ -53,9 +53,12 @@ export function renderPages(
   // but never drawn adds nothing to the file.
   for (const a of opts.attachments ?? []) doc.attach(a.name, a.data, a.opts);
 
-  const total = pages.length;
+  // A PDF needs at least one page (ISO 32000-1 §7.7.3): a viewer refuses a
+  // file with none. A document with no content is one blank page.
+  const laidOut: PageLayout[] = pages.length ? pages : [{ index: 1, placements: [], notes: [] }];
+  const total = laidOut.length;
   const outline = new OutlineBuilder();
-  for (const layout of pages) {
+  for (const layout of laidOut) {
     const page = doc.addPage(geom.pageWidth, geom.pageHeight);
     const ctx: FurnitureContext = { page: layout.index, pages: total, font: (name) => fonts.resolve(name).ref };
     opts.header?.(page, ctx);

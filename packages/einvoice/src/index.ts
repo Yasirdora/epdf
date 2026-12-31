@@ -1,7 +1,9 @@
 export {
   computeTotals,
+  decimalString,
   round2,
   validateInvoice,
+  vatCategoryOf,
 } from './model.js';
 export type {
   Invoice,
@@ -9,6 +11,7 @@ export type {
   InvoiceTotals,
   Party,
   VatBreakdown,
+  VatCategory,
 } from './model.js';
 
 export { invoiceToCiiXml, xmlEscape } from './cii.js';

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { LayoutDocument } from '@xpdf/document';
+import { LayoutDocument } from '@epdf/document';
 import { computeTotals, round2, validateInvoice, type Invoice } from '../src/model.js';
 import { invoiceToCiiXml } from '../src/cii.js';
 import { applyFacturX, facturXXmpFragments } from '../src/facturx.js';
@@ -48,7 +48,7 @@ describe('computeTotals', () => {
     const t = computeTotals(sampleInvoice());
     expect(t.lineAmounts).toEqual([900, 269.97, 900]);
     expect(t.net).toBe(2069.97);
-    expect(t.vat).toEqual([{ rate: 20, basis: 2069.97, tax: 413.99 }]);
+    expect(t.vat).toEqual([{ rate: 20, basis: 2069.97, tax: 413.99, category: 'S' }]);
     expect(t.tax).toBe(413.99);
     expect(t.gross).toBe(2483.96);
   });
@@ -58,7 +58,7 @@ describe('computeTotals', () => {
     inv.lines.push({ description: 'Books', quantity: 2, unitPrice: 25, vatRate: 5.5 });
     const t = computeTotals(inv);
     expect(t.vat.length).toBe(2);
-    expect(t.vat[0]).toEqual({ rate: 5.5, basis: 50, tax: 2.75 });
+    expect(t.vat[0]).toEqual({ rate: 5.5, basis: 50, tax: 2.75, category: 'S' });
     expect(t.gross).toBe(round2(t.net + t.tax));
   });
 

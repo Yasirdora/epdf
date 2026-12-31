@@ -1,5 +1,5 @@
 /**
- * @xpdf/core — zero-dependency, deterministic PDF writer.
+ * @epdf/core — zero-dependency, deterministic PDF writer.
  *
  * Public API surface. Everything here runs identically in Node, browsers,
  * Deno, and Web Workers: no DOM, no platform APIs, just Uint8Array.
@@ -20,6 +20,8 @@ export {
   encodeWinAnsi,
   encodePdfString,
   encodePdfStringUtf16,
+  encodePdfTextString,
+  encodePdfName,
   UnsupportedCharacterError,
 } from './encoding/winansi.js';
 export {

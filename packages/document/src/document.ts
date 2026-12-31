@@ -1,5 +1,5 @@
 /**
- * LayoutDocument: the public face of @xpdf/document.
+ * LayoutDocument: the public face of @epdf/document.
  *
  * Structured content in (paragraphs, tables, images, footnotes), paginated
  * PDF bytes out. Templates (CV, invoice, report, screenplay, paper) compile
@@ -202,6 +202,13 @@ export class LayoutDocument {
       headerFill: st.headerFill === undefined ? '#f3f4f6' : st.headerFill,
     };
     const headerCount = def.header ?? 0;
+    def.rows.forEach((row, r) => {
+      if (row.length > def.columns.length) {
+        throw new Error(
+          `table row ${r + 1} has ${row.length} cells, but the table has ${def.columns.length} column${def.columns.length === 1 ? '' : 's'}`,
+        );
+      }
+    });
     const rows = def.rows.map((row, r) =>
       row.map((cell) => {
         const cellStyle: ResolvedParagraphStyle = {

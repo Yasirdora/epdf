@@ -1,4 +1,4 @@
-export { invoiceDocument, fmtMoney } from './invoice.js';
+export { invoiceDocument, fmtMoney, fmtPrice } from './invoice.js';
 export type { InvoiceTheme, InvoiceDocumentResult } from './invoice.js';
 
 export { cvDocument, validateCv } from './cv.js';

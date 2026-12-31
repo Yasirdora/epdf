@@ -1,17 +1,23 @@
 {
-  "name": "@xpdf/core",
+  "name": "@epdf/core",
   "version": "0.1.0",
-  "description": "Zero-dependency PDF writer: objects, streams, deterministic deflate, base-14 fonts, images, links, outlines, attachments, XMP metadata. The foundation of the xpdf document engine.",
+  "description": "PDF writer with no runtime dependencies: objects, streams, own deflate, base-14 and embedded TrueType fonts, JPEG images, links, outlines, attachments, XMP metadata, PDF/A-3 structure.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
@@ -23,12 +29,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yasirdora/xpdf.git",
+    "url": "git+https://github.com/Yasirdora/epdf.git",
     "directory": "packages/core"
   },
-  "homepage": "https://github.com/Yasirdora/xpdf/tree/main/packages/core",
+  "homepage": "https://github.com/Yasirdora/epdf/tree/main/packages/core",
   "bugs": {
-    "url": "https://github.com/Yasirdora/xpdf/issues"
+    "url": "https://github.com/Yasirdora/epdf/issues"
   },
   "scripts": {
     "build": "tsup",
@@ -48,7 +54,7 @@
     "report"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "devDependencies": {
@@ -56,6 +62,6 @@
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.12"
   }
 }

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { extractAttachment } from '@xpdf/core';
-import { applyFacturX, type Invoice } from '@xpdf/einvoice';
+import { extractAttachment } from '@epdf/core';
+import { applyFacturX, type Invoice } from '@epdf/einvoice';
 import { invoiceDocument, fmtMoney } from '../src/invoice.js';
 
 const latin1 = (u: Uint8Array) => [...u].map((b) => String.fromCharCode(b)).join('');

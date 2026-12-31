@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""External validation of the xpdf Factur-X end-to-end example.
+"""External validation of the epdf Factur-X end-to-end example.
 
 Checks with pypdf + xml.dom (independent of our own TS code):
   1. PDF structure: page count, embedded files, AFRelationship, OutputIntent, XMP

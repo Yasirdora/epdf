@@ -1,5 +1,5 @@
 /**
- * Round-trip reader: extract embedded files from an xpdf-produced PDF.
+ * Round-trip reader: extract embedded files from an epdf-produced PDF.
  *
  * Scope, stated plainly: this scans for the deterministic structures our own
  * writer emits (Filespec dicts and EmbeddedFile streams, in matching order).
@@ -45,9 +45,18 @@ export function extractEmbeddedFiles(bytes: Uint8Array): ExtractedFile[] {
   const str = latin1(bytes);
 
   const names: string[] = [];
-  const nameRe = /\/Type \/Filespec \/F \(((?:[^()\\]|\\.)*)\)/g;
+  // /F is a literal for an ASCII name, UTF-16BE hex (after FEFF) otherwise.
+  const nameRe = /\/Type \/Filespec \/F (?:\(((?:[^()\\]|\\.)*)\)|<feff([0-9a-f]*)>)/g;
   let m: RegExpExecArray | null;
-  while ((m = nameRe.exec(str))) names.push(unescapePdfString(m[1]!));
+  while ((m = nameRe.exec(str))) {
+    if (m[1] !== undefined) {
+      names.push(unescapePdfString(m[1]));
+    } else {
+      let name = '';
+      for (let i = 0; i + 4 <= m[2]!.length; i += 4) name += String.fromCharCode(parseInt(m[2]!.slice(i, i + 4), 16));
+      names.push(name);
+    }
+  }
 
   const out: ExtractedFile[] = [];
   const streamRe = /<<\s*(\/Filter \/FlateDecode )?\/Length (\d+) \/Type \/EmbeddedFile[^\n]*?>>\nstream\n/g;

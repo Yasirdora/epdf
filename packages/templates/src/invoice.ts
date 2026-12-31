@@ -6,10 +6,10 @@
  * so the visual document and the CII XML can never disagree.
  *
  * Every invoice carries a document.json payload attachment — the living
- * PDF: drag the file back into any xpdf tool and it is editable again.
+ * PDF: drag the file back into any epdf tool and it is editable again.
  */
-import { LayoutDocument, type FontSource } from '@xpdf/document';
-import { computeTotals, validateInvoice, type Invoice, type InvoiceTotals } from '@xpdf/einvoice';
+import { LayoutDocument, type FontSource } from '@epdf/document';
+import { computeTotals, decimalString, validateInvoice, type Invoice, type InvoiceTotals } from '@epdf/einvoice';
 
 export interface InvoiceTheme {  /** Brand accent for the title, rules, and table header fill. */
   accent?: string;
@@ -34,11 +34,21 @@ export interface InvoiceDocumentResult {
  * (No Intl.NumberFormat: ICU version drift would break byte determinism.)
  */
 export function fmtMoney(v: number, currency: string): string {
-  const fixed = Math.abs(v).toFixed(2);
+  return withCurrency(Math.abs(v).toFixed(2), v < 0, currency);
+}
+
+/**
+ * A unit price: like fmtMoney, but with every decimal the price has (at
+ * least two), so the page shows the price the line amount was computed from.
+ */
+export function fmtPrice(v: number, currency: string): string {
+  return withCurrency(decimalString(Math.abs(v), 2), v < 0, currency);
+}
+
+function withCurrency(fixed: string, negative: boolean, currency: string): string {
   const [int, dec] = fixed.split('.');
   const grouped = int!.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const sign = v < 0 ? '-' : '';
-  const amount = `${sign}${grouped}.${dec}`;
+  const amount = `${negative ? '-' : ''}${grouped}.${dec}`;
   if (currency === 'EUR') return `${amount} €`;
   if (currency === 'USD') return `$${amount}`;
   if (currency === 'GBP') return `£${amount}`;
@@ -114,7 +124,7 @@ export function invoiceDocument(inv: Invoice, theme: InvoiceTheme = {}): Invoice
       ...inv.lines.map((l, i) => [
         l.description,
         String(l.quantity),
-        fmtMoney(l.unitPrice, inv.currency),
+        fmtPrice(l.unitPrice, inv.currency),
         `${l.vatRate}%`,
         fmtMoney(totals.lineAmounts[i]!, inv.currency),
       ]),
@@ -132,7 +142,12 @@ export function invoiceDocument(inv: Invoice, theme: InvoiceTheme = {}): Invoice
   // --- totals (right-aligned block) ---
   const totalRows: Array<[string, string, string]> = [
     ['', 'Net total', fmtMoney(totals.net, inv.currency)],
-    ...totals.vat.map((v): [string, string, string] => ['', `VAT ${v.rate}% on ${fmtMoney(v.basis, inv.currency)}`, fmtMoney(v.tax, inv.currency)]),
+    ...totals.vat.map((v): [string, string, string] => [
+      '',
+      // the reason no VAT is charged (reverse charge, exemption) belongs on the page too
+      `VAT ${v.rate}% on ${fmtMoney(v.basis, inv.currency)}${v.exemptionReason ? ` (${v.exemptionReason})` : ''}`,
+      fmtMoney(v.tax, inv.currency),
+    ]),
   ];
   doc.table({
     columns: ['*', 'auto', 110],
@@ -172,7 +187,7 @@ export function invoiceDocument(inv: Invoice, theme: InvoiceTheme = {}): Invoice
   // --- living payload: the document is its own editable source ---
   doc.attach('document.json', new TextEncoder().encode(JSON.stringify({ type: 'invoice', version: 1, data: inv }, null, 2)), {
     mime: 'application/json',
-    description: 'xpdf source document (round-trip payload)',
+    description: 'epdf source document (round-trip payload)',
     afRelationship: 'Source',
   });
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""External validation of xpdf Phase 3 template examples (pypdf, independent
+"""External validation of epdf Phase 3 template examples (pypdf, independent
 of the TS code). Checks text layer, page geometry, attachments, round-trip."""
 import json
 from pathlib import Path
