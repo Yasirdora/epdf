@@ -1,73 +1,44 @@
-# React + TypeScript + Vite
+# ePDF Studio
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A browser playground for the ePDF packages. Pick one of the six documents (invoice, CV, report, letter, paper, screenplay), edit its data on the left and see the PDF on the right.
 
-Currently, two official plugins are available:
+Every PDF carries the data it was built from. Download one, drop it back onto the page, and you go on editing where you stopped.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+The Studio makes the PDFs in the browser. It has no server, and what you type is not sent anywhere.
 
-## React Compiler
+## Run it
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+From the root of the repository:
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+npm run build                 # the packages first: the Studio imports their dist
+npm run dev -w @epdf/studio   # http://localhost:3000
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+`npm run build -w @epdf/studio` writes a static site to `apps/studio/dist`. Its paths are relative, so it can be served from any folder.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## How it is built
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| File | What it does |
+|---|---|
+| `src/lib/engine.ts` | The bridge to the packages: builds the PDF of a document, and reads the data back out of a PDF. |
+| `src/lib/samples.ts` | The six sample documents. |
+| `src/pages/Home.tsx` | The page: editor, preview, download and drop. |
+| `scripts/validate-studio.ts` | Builds every sample and restores it from its own PDF, without a browser. |
+
+React, Tailwind CSS and Radix UI are used here and only here. The packages have no runtime dependencies.
+
+To check the bridge:
+
+```bash
+cd apps/studio
+npx tsx scripts/validate-studio.ts
 ```
+
+## Limits
+
+- It opens PDFs that ePDF made, not those of other programs. For those there is [`@epdf/reader`](../../packages/reader), which the Studio does not use yet.
+- The preview is the browser's own PDF viewer. Where a browser has none, the preview stays empty; the download still works.
+
+The sample font is Ubuntu, © 2011 Canonical Ltd., under the Ubuntu Font Licence 1.0.

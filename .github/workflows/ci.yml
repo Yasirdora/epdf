@@ -30,3 +30,23 @@ jobs:
       - run: npm run build --workspace packages/templates
       - run: npm run typecheck --workspace packages/core --workspace packages/reader --workspace packages/document --workspace packages/einvoice --workspace packages/templates
       - run: npm test --workspace packages/core --workspace packages/reader --workspace packages/document --workspace packages/einvoice --workspace packages/templates
+
+  studio:
+    name: Build and check the Studio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace packages/core
+      - run: npm run build --workspace packages/reader
+      - run: npm run build --workspace packages/document
+      - run: npm run build --workspace packages/einvoice
+      - run: npm run build --workspace packages/templates
+      - run: npm run build --workspace apps/studio
+      # Every sample is built, restored from its own PDF and built again.
+      - run: npx --no-install tsx scripts/validate-studio.ts
+        working-directory: apps/studio
