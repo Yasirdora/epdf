@@ -63,14 +63,16 @@ A certified file (DocMDP) that allows no changes, or only filling in its form, i
 
 ## Limits
 
-- **Predefined character maps for Chinese, Japanese and Korean** (`90ms-RKSJ-H`, `UniGB-UTF16-H` and so on) are not included, only Identity and maps inside the file. Text that needs one is reported as missing.
-- **Fonts that aren't in the file** are drawn with the closest font of the device, fitted to the widths the file gives.
+- **Predefined character maps for Chinese, Japanese and Korean** (`90ms-RKSJ-H`, `UniGB-UTF16-H` and so on) are not included, only Identity and maps inside the file. Text that needs one is reported as missing. Simple fonts of old Asian systems (SimSun, MS-Mincho and the like, named but not in the file) are read by the encoding of their system, with a report.
+- **Fonts that aren't in the file** are drawn with the closest font of the device, fitted to the widths the file gives. The letters are right, their shapes are another font's.
 - **Colour** is good for reading, not for proofing: ICC profiles are not evaluated, overprint and transfer functions are ignored (the latter with a report), CMYK is converted with a formula.
 - **Knockout groups** are drawn as ordinary groups, with a report.
 - **Form fields** are shown as the file draws them, also where the form asks readers to draw them anew (`NeedAppearances`); they can't be filled in. XFA forms, JavaScript, sound and video are ignored.
 - **A page that stands twice in a file** is one object: a mark on it shows in both places.
 - **`addMarks` puts ink on a page.** It makes no cryptographic signature and proves nothing about who signed.
+- **A repaired file** (`file.repaired`) can be added to when every object reads the same afterwards; otherwise `addMarks` refuses. Tell the person: another reader may repair it in another way.
+- **Usage rights** (UR3), which switch on extra functions in Adobe's free reader, end with any change to the file, as they do with every program that isn't Adobe's.
 - Encrypted files can be read, but not added to.
 - Brotli compression is not supported yet.
 
-Tested on Node 20, 22 and 24 (parsing) and in Chrome (drawing). Part of [ePDF](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.
+The tests run on Node (20, 22 and 24 in the CI workflow); the drawing is compared in Chrome. Safari and Firefox are not tested yet. Part of [ePDF](https://github.com/Yasirdora/epdf). MIT © 2026 Yasirdora.

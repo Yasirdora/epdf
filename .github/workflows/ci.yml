@@ -24,8 +24,9 @@ jobs:
       - run: npm ci
       # The packages import each other's dist, so they build in dependency order.
       - run: npm run build --workspace packages/core
+      - run: npm run build --workspace packages/reader
       - run: npm run build --workspace packages/document
       - run: npm run build --workspace packages/einvoice
       - run: npm run build --workspace packages/templates
-      - run: npm run typecheck --workspace packages/core --workspace packages/document --workspace packages/einvoice --workspace packages/templates
-      - run: npm test --workspace packages/core --workspace packages/document --workspace packages/einvoice --workspace packages/templates
+      - run: npm run typecheck --workspace packages/core --workspace packages/reader --workspace packages/document --workspace packages/einvoice --workspace packages/templates
+      - run: npm test --workspace packages/core --workspace packages/reader --workspace packages/document --workspace packages/einvoice --workspace packages/templates
