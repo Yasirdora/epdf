@@ -108,6 +108,9 @@ const textOfName = (name: string | undefined): string => {
   return code === undefined ? '' : String.fromCodePoint(code);
 };
 
+/** A space, or a code that stands for nothing: no drawing is expected. */
+const isBlank = (name: string | undefined, text: string): boolean => !name || name === '.notdef' || /space$/.test(name) || (text !== '' && !/\S/.test(text));
+
 class SimpleFont implements Font {
   readonly name: string;
   readonly vertical = false;
@@ -177,10 +180,14 @@ class SimpleFont implements Font {
     if (this.type3) {
       const proc = name ? this.procs?.stream(name) : undefined;
       if (proc) glyph.proc = proc;
+      else if (glyph.width > 0 && !isBlank(name, text)) this.report(`the font ${this.name} has no drawing for one of its signs`);
     } else if (this.program) {
       glyph.gid = this.program.kind === 'truetype' ? this.trueTypeGlyph(this.program, code, name) : this.namedGlyph(this.program, code, name);
       if (!text) glyph.text = textOfName(this.program.nameOf(glyph.gid));
     } else if (!text && name && name !== '.notdef') this.report(`the font ${this.name} isn't in the file and its sign "${name}" is unknown`);
+    else if (!text && !name && glyph.width > 0) this.report(`the font ${this.name} isn't in the file, and the file doesn't say which signs it means`);
+    // A font of signs with an order of its own, and nothing that tells it: ordinary letters are all that can be drawn.
+    else if (this.symbolic && !this.named && !this.standard && !this.unicode) this.report(`the font ${this.name} isn't in the file and has signs of its own; ordinary letters are drawn for them`);
     return glyph;
   }
 
@@ -365,6 +372,8 @@ class CompositeFont implements Font {
       if (this.outlinesByCid) glyph.gid = this.program.byCid(cid);
       else glyph.gid = this.gids ? ((this.gids[cid * 2] ?? 0) << 8) | (this.gids[cid * 2 + 1] ?? 0) : cid;
     } else if (!glyph.text && cid) this.report(`the font ${this.name} isn't in the file, and the file doesn't say which signs it means`);
+    // Which sign a number means is known only to the font. The text the file gives for it is the best guess.
+    else if (cid) this.report(`the font ${this.name} isn't in the file; its signs are drawn as the text the file gives for them`);
     return glyph;
   }
 }

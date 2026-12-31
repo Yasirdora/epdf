@@ -10,19 +10,25 @@ export interface Unfiltered {
   bytes: Uint8Array;
   /** Set when a picture format is left to decode, always the last filter. */
   picture?: { filter: string; parms: Dict | undefined };
+  /** True when packed data was cut off or damaged: the bytes are what came before that. */
+  damaged?: boolean;
 }
 
 export function unfilter({ dict, raw }: Stream): Unfiltered {
   const filters = list(dict.get('Filter'), dict, 'Filter');
   const parms = list(dict.get('DecodeParms'), dict, 'DecodeParms');
   let bytes = raw;
+  const result: Unfiltered = { bytes };
+  const damaged = (): void => {
+    result.damaged = true;
+  };
   for (let i = 0; i < filters.length; i++) {
     const filter = filters[i] instanceof Name ? (filters[i] as Name).name : '';
     const parm = parms[i] instanceof Dict ? (parms[i] as Dict) : undefined;
-    if (PICTURES.has(filter)) return { bytes, picture: { filter, parms: parm } };
-    bytes = apply(filter, bytes, parm);
+    if (PICTURES.has(filter)) return { ...result, bytes, picture: { filter, parms: parm } };
+    bytes = apply(filter, bytes, parm, damaged);
   }
-  return { bytes };
+  return { ...result, bytes };
 }
 
 function list(value: PdfValue, dict: Dict, key: string): PdfValue[] {
@@ -30,12 +36,12 @@ function list(value: PdfValue, dict: Dict, key: string): PdfValue[] {
   return Array.isArray(value) ? (dict.array(key) ?? value) : [value];
 }
 
-function apply(filter: string, bytes: Uint8Array, parms: Dict | undefined): Uint8Array {
+function apply(filter: string, bytes: Uint8Array, parms: Dict | undefined, damaged: () => void): Uint8Array {
   switch (filter) {
     case 'FlateDecode': case 'Fl':
-      return unpredict(inflateZlib(bytes), parms);
+      return unpredict(inflateZlib(bytes, damaged), parms);
     case 'LZWDecode': case 'LZW':
-      return unpredict(lzw(bytes, parms?.number('EarlyChange') ?? 1), parms);
+      return unpredict(lzw(bytes, parms?.number('EarlyChange') ?? 1, damaged), parms);
     case 'ASCII85Decode': case 'A85':
       return ascii85(bytes);
     case 'ASCIIHexDecode': case 'AHx':
@@ -49,7 +55,7 @@ function apply(filter: string, bytes: Uint8Array, parms: Dict | undefined): Uint
   }
 }
 
-export function lzw(bytes: Uint8Array, early: number): Uint8Array {
+export function lzw(bytes: Uint8Array, early: number, damaged?: () => void): Uint8Array {
   const out = new Growing(bytes.length * 4);
   const prefix = new Uint16Array(4096);
   const last = new Uint8Array(4096);
@@ -73,7 +79,10 @@ export function lzw(bytes: Uint8Array, early: number): Uint8Array {
       before = -1;
       continue;
     }
-    if (code > next || (code === next && before < 0)) break;
+    if (code > next || (code === next && before < 0)) {
+      damaged?.();
+      break;
+    }
     const known = code < next ? code : before;
     const size = length[known]! + (code < next ? 0 : 1);
     const target = out.room(size);

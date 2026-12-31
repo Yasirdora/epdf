@@ -28,7 +28,7 @@ interface Samples {
 }
 
 export class PictureReader {
-  constructor(private readonly file: PdfFile) {}
+  constructor(private readonly file: PdfFile, private readonly report: (problem: string) => void = () => {}) {}
 
   /** A stencil: opaque where the current colour is to be painted. */
   stencil(stream: Stream): Pixels {
@@ -80,7 +80,8 @@ export class PictureReader {
 
   private samples(stream: Stream, components: number | undefined, depth: number): Samples {
     const { dict } = stream;
-    const { bytes, picture } = this.file.unfilter(stream);
+    const { bytes, picture, damaged } = this.file.unfilter(stream);
+    if (damaged) this.report('a picture is damaged; a part of it is missing');
     let width = whole(dict.number('Width'));
     let height = whole(dict.number('Height'));
     if (picture && /^(DCT|DCTDecode)$/.test(picture.filter)) {
