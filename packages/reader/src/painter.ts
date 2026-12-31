@@ -815,8 +815,11 @@ export class Painter {
       const gid = glyph.gid ?? 0;
       if (program.damaged(gid)) this.job.report(`the font ${font.name} has damaged signs`);
       else if (glyph.width > 0 && VISIBLE.test(glyph.text) && !this.outline(program, gid).drawn) this.job.report(`the font ${font.name} has no picture of "${glyph.text}"`);
-      // Glyph 0 is the font's sign for "not there", and a number beyond its last glyph is nothing at all: a code led nowhere.
-      else if ((gid === 0 || gid >= program.glyphCount) && glyph.width > 0 && !glyph.space && !BLANK.test(glyph.text)) this.job.report(`the font ${font.name} has no sign for a code the page uses`);
+      // Glyph 0 is the font's sign for "not there", and a number beyond its last glyph is nothing at all. Where that
+      // draws nothing, a code led nowhere. (Some fonts keep a real letter in glyph 0; a drawn one is taken as meant.)
+      else if ((gid === 0 || gid >= program.glyphCount) && glyph.width > 0 && !glyph.space && !BLANK.test(glyph.text) && !this.outline(program, gid).drawn) {
+        this.job.report(`the font ${font.name} has no sign for a code the page uses`);
+      }
     }
   }
 

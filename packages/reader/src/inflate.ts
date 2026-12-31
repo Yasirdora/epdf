@@ -110,9 +110,13 @@ export function inflate(input: Uint8Array, start = 0, largest = 1 << 29, damaged
     return { literals: makeTable(lengths.subarray(0, literals)), distances: makeTable(lengths.subarray(literals)) };
   };
 
+  // True between two blocks. Data that ends there is whole: some writers never write the block that says "last".
+  let between = true;
   try {
     for (let last = 0; !last;) {
+      between = true;
       last = take(1);
+      between = false;
       const type = take(2);
       if (type === 3) throw new Damaged();
       if (type === 0) {
@@ -153,7 +157,7 @@ export function inflate(input: Uint8Array, start = 0, largest = 1 << 29, damaged
     }
   } catch (error) {
     if (!(error instanceof Damaged)) throw error;
-    damaged?.();
+    if (!between || !size) damaged?.();
   }
   return out.subarray(0, size);
 }
