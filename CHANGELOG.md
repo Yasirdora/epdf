@@ -18,6 +18,8 @@ page with pdf.js; what can't be drawn is reported.
 - Renamed to epdf (before: OmniPDF, then xpdf): packages are now `@epdf/core`,
   `@epdf/document`, `@epdf/einvoice` and `@epdf/templates`, and PDFs carry the
   producer `epdf`.
+- Studio: a README of its own, a check of every sample in CI, and the starter
+  kit's unused components and 39 unused packages removed.
 - One CID per used code point with a CIDToGIDMap; compact font subsets without
   hinting; URL, widow, table-header and forced-break fixes from the second review.
 
