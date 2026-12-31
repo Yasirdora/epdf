@@ -47,7 +47,7 @@ const { canvas, missing } = await renderPage(file, file.pages[0], { scale: 2 });
 const signed = addMarks(file, [{ kind: 'ink', page: 0, x: 90, y: 640, width: 180, height: 72, color: [17, 23, 22], pad: [600, 240], lines }]);
 ```
 
-`missing` names whatever could not be drawn, so a page is never shown wrongly without a word. More in the [reader's README](packages/reader).
+`missing` names what could not be drawn as the file wants it. Show it to the person: a page with a gap should not look complete. More in the [reader's README](packages/reader).
 
 ### An invoice with Factur-X data inside
 
@@ -128,8 +128,8 @@ Read these before you choose epdf for a project.
 
 ```bash
 npm install
-npm run build       # core, document, einvoice, templates, then the Studio
-npm test            # 264 tests in the four packages
+npm run build       # the packages, then the Studio
+npm test            # 866 tests in the five packages
 npm run typecheck
 npm run dev -w @epdf/studio
 ```

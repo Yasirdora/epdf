@@ -8,7 +8,7 @@ import { CMap } from './cmap.js';
 import * as encodings from './encodings.js';
 import { openFont, type FontProgram } from './fonts/index.js';
 import { type Matrix, toMatrix } from './matrix.js';
-import { Dict, Name, Stream, type PdfValue } from './objects.js';
+import { Dict, Name, Stream, latin1Bytes, type PdfValue } from './objects.js';
 
 export interface Glyph {
   /** thousandths of the font size (Type 3: units of its own matrix) */
@@ -102,7 +102,7 @@ const EASTERN: ReadonlyArray<readonly [encoding: string, names: RegExp]> = [
 
 /** The name itself is written in the encoding, or in Latin letters. */
 function easternDecoder(name: string): TextDecoder | undefined {
-  const bytes = Uint8Array.from(name, (char) => char.charCodeAt(0));
+  const bytes = latin1Bytes(name);
   for (const [encoding, names] of EASTERN) {
     try {
       const decoder = new TextDecoder(encoding);
@@ -154,20 +154,22 @@ class SimpleFont implements Font {
 
   constructor(dict: Dict, read: Read, private readonly report: Report) {
     const descriptor = dict.dict('FontDescriptor');
-    this.name = dict.name('BaseFont') ?? dict.name('Name') ?? 'without a name';
+    const name = dict.name('BaseFont') ?? dict.name('Name') ?? 'without a name';
     this.symbolic = ((descriptor?.number('Flags') ?? 0) & 4) !== 0;
     if (dict.name('Subtype') === 'Type3') {
       this.type3 = { matrix: toMatrix(dict.numbers('FontMatrix') ?? [0.001, 0, 0, 0.001, 0, 0]), resources: dict.dict('Resources') };
       this.procs = dict.dict('CharProcs');
     }
-    this.program = this.type3 ? undefined : openProgram(descriptor, this.name, read, report);
+    this.program = this.type3 ? undefined : openProgram(descriptor, name, read, report);
+    this.unicode = toUnicode(dict, read);
+    this.eastern = this.program || this.type3 || this.unicode ? undefined : easternDecoder(name);
+    // With its real name the font may even be on this device.
+    this.name = this.eastern && /[\x80-\xff]/.test(name) ? this.eastern.decode(latin1Bytes(name)) : name;
     this.system = systemFont(this.name, descriptor);
     this.standard = standardName(this.name);
     this.widths = dict.array('Widths') ?? [];
     this.first = dict.number('FirstChar') ?? 0;
     this.missing = descriptor?.number('MissingWidth') ?? 0;
-    this.unicode = toUnicode(dict, read);
-    this.eastern = this.program || this.type3 || this.unicode ? undefined : easternDecoder(this.name);
     const encoding = dict.get('Encoding');
     const base = encoding instanceof Name ? encoding.name : encoding instanceof Dict ? encoding.name('BaseEncoding') : undefined;
     this.named = base !== undefined || (encoding instanceof Dict && encoding.has('Differences'));

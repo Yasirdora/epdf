@@ -243,6 +243,7 @@ it.each([
   expect(drawn.filter(({ op }) => op === 'fillText').map(({ text: sign }) => sign).join('')).toBe(expected.replace(' ', ''));
   expect(missing).toHaveLength(1);
   expect(missing[0]).toContain(`its codes are read as ${encoding}`);
+  if (name.includes('#')) expect(missing[0]).toContain('the font 宋体 ');
 });
 
 // ---- patterns and pictures
