@@ -357,7 +357,6 @@ export class PdfFile implements Resolver {
   // ---- a file whose cross-reference data can't be used
 
   private search(options: OpenOptions): void {
-    const { bytes } = this;
     this.repaired = true;
     this.lastXref = -1;
     this.decryptor = undefined;

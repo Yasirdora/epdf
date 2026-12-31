@@ -16,7 +16,9 @@ document.body.append(canvas);
 if (missing.length) console.warn('Not drawn as the file wants it:', missing);
 ```
 
-`text` is the page's text in reading order of the file, for screen readers and search. `missing` is empty when the page is complete. Long pages give way to the browser every few milliseconds, and an `AbortSignal` stops them.
+`text` is the page's text in reading order of the file, for screen readers and search. `missing` is empty when the page is complete. Long pages give way to the browser every few milliseconds, and an `AbortSignal` stops them. A page that is not done after `timeLimit` milliseconds (30 seconds when left out) is returned as far as it got, with a line in `missing`: a file can be made to draw for ever.
+
+`missing` also tells where the file leaves room for doubt, because another reader may then show something else: a font that isn't in the file and can't be matched, content that is cut off or holds unknown operators, a form field whose stored picture shows another text than its value, a check box drawn in another state than its value says.
 
 ## Sign it
 
@@ -33,7 +35,11 @@ const signed = addMarks(file, [
 
 Positions are points from the top left corner of the page as a person sees it, whatever its rotation or crop box. The result is an incremental update (ISO 32000-1, 7.5.6): the original file, byte for byte, with the new objects after it. So the original can always be cut out again, and an earlier digital signature still covers exactly the bytes it was made for.
 
-`signatureFields(file)` finds the empty signature fields of a form, `hasDigitalSignature(file)` tells you when a file is certified already, and `Update` is the lower level for other changes.
+A mark becomes part of the page's content, behind everything else the page has. In two cases it becomes a locked stamp above the page instead: when it lies on a form field or another annotation, which readers paint over the content and would paint over the ink; and in a file that is signed digitally, where a stamp is a change that signature allows for and new content is not.
+
+A certified file (DocMDP) that allows no changes, or only filling in its form, is refused: any mark would make its certificate invalid. `certification(file)` tells the level; `addMarks(file, marks, { breakCertification: true })` adds the marks all the same.
+
+`signatureFields(file)` finds the empty signature fields of a form, `hasDigitalSignature(file)` tells you when a file is signed already, and `Update` is the lower level for other changes.
 
 ## What it reads
 
@@ -61,7 +67,8 @@ Positions are points from the top left corner of the page as a person sees it, w
 - **Fonts that aren't in the file** are drawn with the closest font of the device, fitted to the widths the file gives.
 - **Colour** is good for reading, not for proofing: ICC profiles are not evaluated, overprint and transfer functions are ignored (the latter with a report), CMYK is converted with a formula.
 - **Knockout groups** are drawn as ordinary groups, with a report.
-- **Form fields** are shown as the file draws them; they can't be filled in. XFA forms, JavaScript, sound and video are ignored.
+- **Form fields** are shown as the file draws them, also where the form asks readers to draw them anew (`NeedAppearances`); they can't be filled in. XFA forms, JavaScript, sound and video are ignored.
+- **A page that stands twice in a file** is one object: a mark on it shows in both places.
 - **`addMarks` puts ink on a page.** It makes no cryptographic signature and proves nothing about who signed.
 - Encrypted files can be read, but not added to.
 - Brotli compression is not supported yet.
