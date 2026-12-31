@@ -15,7 +15,7 @@ import { halve, type PictureReader, type Pixels } from './picture.js';
 import { makeShading, type Shading } from './shading.js';
 import { BLACK, CAPS, JOINS, blendOf, firstState, type Paint, type State } from './state.js';
 import { fillGradient, fillShading, gradientOf } from './shade.js';
-import { skipInlinePicture } from './update.js';
+import { inlinePicture } from './content.js';
 
 export type Canvas = HTMLCanvasElement | OffscreenCanvas;
 export type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -36,11 +36,22 @@ export interface Job {
   /** layers that were laid down and can be used again: a page may need thousands, one after the other */
   spare: Context[];
   text: string[];
+  /** how many letters were drawn so far */
+  letters: number;
   slice: number;
+  /** when the page has to be done, as performance.now() counts */
+  deadline: number;
 }
+
+/** Thrown when a page takes longer than it may: no content goes on after it. */
+export class TooLong extends Error {}
 
 /** Forms in forms in forms: deeper than this is a loop. */
 const DEEPEST = 24;
+/** Letters and spaces collected as a page's text: more than a page of print holds; a form drawn without end stops here. */
+const MOST_TEXT = 1 << 20;
+/** Cells of patterns kept for one page; each can be as large as 3000 pixels square. */
+const MOST_TILES = 32;
 /** The size system fonts are set in before they are scaled. */
 const EM = 100;
 
@@ -62,6 +73,10 @@ export class Painter {
   /** a glyph or a pattern that takes its colour from outside */
   private colorless = false;
   private depth = 0;
+  /** inside the drawing of a Type 3 glyph: only there d0 and d1 mean anything */
+  private inGlyph = false;
+  /** open BX sections: unknown operators are expected in them */
+  private compatible = 0;
   private lastText: { x: number; y: number; size: number } | undefined;
 
   constructor(private readonly job: Job, readonly canvas: Canvas, private readonly base: Matrix) {
@@ -95,6 +110,11 @@ export class Painter {
     this.context.save();
   }
 
+  /** The operators of a form, a pattern or a glyph. Damaged data is read as far as it goes, and reported. */
+  private data(stream: Stream): Uint8Array {
+    return readContent(this.job.file, stream, this.job.report);
+  }
+
   *content(bytes: Uint8Array, resources: Dict): Generator<void> {
     const outer = this.resources;
     this.resources = resources;
@@ -107,13 +127,18 @@ export class Painter {
         continue;
       }
       try {
-        const more = this.operator(token.word, operands, parser);
+        const fitting = this.fitting(token.word, operands);
+        const more = fitting && this.operator(token.word, fitting, parser);
         if (more) yield* more;
       } catch (error) {
+        if (error instanceof TooLong) throw error;
         this.job.report(`${token.word}: ${error instanceof Error ? error.message : 'unknown'}`);
       }
       operands = [];
-      if (performance.now() - since > this.job.slice) {
+      const now = performance.now();
+      // Asked here and not only where the page pauses: patterns and masks are drawn without a pause.
+      if (now > this.job.deadline) throw new TooLong();
+      if (now - since > this.job.slice) {
         yield;
         since = performance.now();
       }
@@ -122,6 +147,19 @@ export class Painter {
   }
 
   // ---- operators
+
+  /**
+   * The operands an operator takes: the last ones when there are too many, as on
+   * a stack. With too few the operator is left out and reported: guessing the
+   * rest would move or hide everything after it.
+   */
+  private fitting(word: string, operands: PdfValue[]): PdfValue[] | undefined {
+    const wanted = OPERANDS.get(word);
+    if (wanted === undefined || operands.length === wanted) return operands;
+    if (operands.length > wanted) return operands.slice(operands.length - wanted);
+    this.job.report(`the operator ${word} has too few operands`);
+    return undefined;
+  }
 
   private operator(word: string, args: PdfValue[], parser: Parser): Generator<void> | undefined {
     const { state } = this;
@@ -177,7 +215,7 @@ export class Painter {
       case 'Tz': state.stretch = n(0) / 100; break;
       case 'TL': state.leading = n(0); break;
       case 'Ts': state.rise = n(0); break;
-      case 'Tr': state.textMode = n(0); break;
+      case 'Tr': state.textMode = textMode(n(0)); break;
       case 'Tf': this.font(this.resource('Font', args[0]), n(1)); break;
       case 'Td': this.nextLine(n(0), n(1)); break;
       case 'TD': state.leading = -n(1); this.nextLine(n(0), n(1)); break;
@@ -194,9 +232,14 @@ export class Painter {
       case 'BMC': this.marks.push(false); break;
       case 'BDC': this.marks.push(this.hides(args)); break;
       case 'EMC': this.marks.pop(); break;
-      case 'd1': this.colorless = true; break;
-      case 'd0': case 'MP': case 'DP': case 'BX': case 'EX': break;
-      default: break; // Unknown words are ignored, as 7.8.2 asks.
+      // A glyph that takes its colour from the text. Anywhere else d1 means nothing, and must not switch the colours off.
+      case 'd1': if (this.inGlyph) this.colorless = true; break;
+      case 'd0': case 'MP': case 'DP': break;
+      case 'BX': this.compatible++; break;
+      case 'EX': this.compatible = Math.max(0, this.compatible - 1); break;
+      default:
+        // Unknown words are ignored, as 7.8.2 asks; outside BX and EX they mean that the content is damaged.
+        if (!this.compatible) this.job.report('the content has operators that are not part of PDF');
     }
     return undefined;
   }
@@ -233,7 +276,7 @@ export class Painter {
   }
 
   private extended(value: PdfValue): void {
-    if (!(value instanceof Dict)) return;
+    if (!(value instanceof Dict)) throw new Error('a graphics state is missing');
     const { state } = this;
     state.lineWidth = value.number('LW') ?? state.lineWidth;
     state.cap = CAPS[value.number('LC') ?? -1] ?? state.cap;
@@ -251,7 +294,11 @@ export class Painter {
     if (names.length) state.blend = names.map(({ name }) => blendOf(name)).find(Boolean) ?? 'source-over';
     const mask = value.get('SMask');
     if (mask instanceof Name) state.mask = undefined;
-    else if (mask instanceof Dict) state.mask = this.softMask(mask);
+    else if (mask instanceof Dict) {
+      // Should the new mask fail, the old one must not go on hiding what it was never meant for.
+      state.mask = undefined;
+      state.mask = this.softMask(mask);
+    }
   }
 
   // ---- painting
@@ -293,22 +340,26 @@ export class Painter {
   }
 
   private finish(fill: CanvasFillRule | undefined, stroke: boolean): void {
-    const { path } = this;
+    const { path, clip } = this;
     this.path = new Path2D();
+    this.clip = undefined;
     const matrix = this.device();
-    if (fill && !this.hidden && !this.fillDirectly(path, fill, matrix)) {
-      this.paint(this.state.fill, this.state.fillAlpha, (context) => {
-        place(context, matrix);
-        context.fill(path, fill);
-      });
-    }
-    if (stroke && !this.hidden) {
-      this.paint(this.state.stroke, this.state.strokeAlpha, (context) => this.strokePath(context, path, matrix));
-    }
-    if (this.clip) {
-      place(this.context, matrix);
-      this.context.clip(path, this.clip);
-      this.clip = undefined;
+    try {
+      if (fill && !this.hidden && !this.fillDirectly(path, fill, matrix)) {
+        this.paint(this.state.fill, this.state.fillAlpha, (context) => {
+          place(context, matrix);
+          context.fill(path, fill);
+        });
+      }
+      if (stroke && !this.hidden) {
+        this.paint(this.state.stroke, this.state.strokeAlpha, (context) => this.strokePath(context, path, matrix));
+      }
+    } finally {
+      // The clip belongs to this path, also when painting it fails: left waiting, it would cut the next one.
+      if (clip) {
+        place(this.context, matrix);
+        this.context.clip(path, clip);
+      }
     }
   }
 
@@ -458,7 +509,7 @@ export class Painter {
     const base: Matrix = [width / stepX, 0, 0, height / stepY, (-box[0]! * width) / stepX, (-box[1]! * height) / stepY];
     // A cell larger than its step reaches into the cells after it.
     const over = (size: number, step: number): number => Math.min(4, Math.max(0, Math.ceil(size / step - 1.001)));
-    const data = this.job.file.data(pattern);
+    const data = this.data(pattern);
     this.job.active.add(pattern);
     try {
       for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
@@ -477,6 +528,8 @@ export class Painter {
       this.job.active.delete(pattern);
     }
     const made = { canvas: tile, base };
+    // One cell for each size and colour: a page that asks for thousands keeps the newest only.
+    if (this.job.tiles.size >= MOST_TILES) this.job.tiles.delete(this.job.tiles.keys().next().value!);
     this.job.tiles.set(key, made);
     return made;
   }
@@ -544,7 +597,7 @@ export class Painter {
 
   private *drawForm(stream: Stream, before?: Matrix): Generator<void> {
     const { dict } = stream;
-    const data = this.job.file.data(stream);
+    const data = this.data(stream);
     const resources = dict.dict('Resources') ?? this.resources;
     const { state } = this;
     const matrix = multiply(before ? multiply(state.matrix, before) : state.matrix, toMatrix(dict.numbers('Matrix')));
@@ -594,7 +647,7 @@ export class Painter {
     const painter = this.child(canvas, this.base);
     painter.state.matrix = multiply(this.state.matrix, toMatrix(form.dict.numbers('Matrix')));
     const luminosity = mask.name('S') !== 'Alpha';
-    const data = this.job.file.data(form);
+    const data = this.data(form);
     // A mask that paints nothing at all would hide everything; every reader takes it for a mistake.
     if (luminosity && !DRAWS.test(latin1(data))) return undefined;
     if (luminosity) {
@@ -644,24 +697,36 @@ export class Painter {
   }
 
   private inlinePicture(parser: Parser): void {
-    const dict = new Dict();
+    // The colour space may come from the resources and hold references: the dictionary has to be able to follow them.
+    const dict = new Dict(this.job.file);
     for (let key = parser.next(); key !== END && !(key instanceof Word); key = parser.next()) if (key instanceof Name) dict.entries.set(key.name, parser.value());
-    const data = skipInlinePicture(parser);
-    for (const [short, long] of Object.entries(INLINE_KEYS)) if (dict.has(short)) dict.entries.set(long, dict.raw(short)!);
+    const { data } = inlinePicture(parser);
+    for (const [short, long] of INLINE_KEYS) if (dict.has(short)) dict.entries.set(long, dict.raw(short)!);
     const space = dict.raw('ColorSpace');
-    if (space instanceof Name) dict.entries.set('ColorSpace', this.resource('ColorSpace', space) ?? Name.of(INLINE_SPACES[space.name] ?? space.name));
-    else if (Array.isArray(space)) dict.entries.set('ColorSpace', space.map((item) => (item instanceof Name ? Name.of(INLINE_SPACES[item.name] ?? item.name) : item)));
+    if (space instanceof Name) dict.entries.set('ColorSpace', this.resource('ColorSpace', space) ?? longSpace(space));
+    else if (Array.isArray(space)) dict.entries.set('ColorSpace', space.map((item) => (item instanceof Name ? longSpace(item) : item)));
     if (!this.hidden) this.picture(new Stream(dict, data));
   }
 
   // ---- text
 
   private font(value: PdfValue, size: number): void {
-    if (!(value instanceof Dict)) throw new Error('a font is missing');
-    let font = this.job.fonts.get(value);
-    if (!font) this.job.fonts.set(value, (font = makeFont(value, this.job.file.data, this.job.report)));
-    this.state.font = font;
     this.state.fontSize = size;
+    try {
+      if (!(value instanceof Dict)) throw new Error('a font is missing');
+      this.state.font = this.fontOf(value);
+    } catch (error) {
+      // Text in a font that can't be had is still text. It is drawn in a plain font and reported;
+      // the font that was set before would give it other letters, and no font none at all.
+      this.state.font = this.fontOf(PLAIN_FONT);
+      throw error;
+    }
+  }
+
+  private fontOf(dict: Dict): Font {
+    let font = this.job.fonts.get(dict);
+    if (!font) this.job.fonts.set(dict, (font = makeFont(dict, this.job.file.data, this.job.report)));
+    return font;
   }
 
   private nextLine(x: number, y: number): void {
@@ -690,6 +755,7 @@ export class Painter {
     }
     this.listen(placed, fontSize);
     if (this.hidden) return;
+    this.job.letters += placed.length;
     if (font.type3) yield* this.showType3(font, placed);
     else this.showGlyphs(font, placed);
   }
@@ -697,6 +763,7 @@ export class Painter {
   /** Collects the text itself: a new line where the pen jumps down, a space where it jumps ahead. */
   private listen(placed: Array<{ glyph: Glyph; matrix: Matrix }>, size: number): void {
     const { text } = this.job;
+    if (text.length > MOST_TEXT) return;
     for (const { glyph, matrix } of placed) {
       if (!glyph.text) continue;
       const [x, y] = apply(this.state.matrix, matrix[4], matrix[5]);
@@ -748,6 +815,11 @@ export class Painter {
       const gid = glyph.gid ?? 0;
       if (program.damaged(gid)) this.job.report(`the font ${font.name} has damaged signs`);
       else if (glyph.width > 0 && VISIBLE.test(glyph.text) && !this.outline(program, gid).drawn) this.job.report(`the font ${font.name} has no picture of "${glyph.text}"`);
+      // Glyph 0 is the font's sign for "not there", and a number beyond its last glyph is nothing at all. Where that
+      // draws nothing, a code led nowhere. (Some fonts keep a real letter in glyph 0; a drawn one is taken as meant.)
+      else if ((gid === 0 || gid >= program.glyphCount) && glyph.width > 0 && !glyph.space && !BLANK.test(glyph.text) && !this.outline(program, gid).drawn) {
+        this.job.report(`the font ${font.name} has no sign for a code the page uses`);
+      }
     }
   }
 
@@ -792,23 +864,40 @@ export class Painter {
       if (!glyph.proc || this.job.active.has(glyph.proc)) continue;
       this.job.active.add(glyph.proc);
       if (this.depth >= DEEPEST) throw new Error('glyphs are nested too deeply');
-      const { colorless } = this;
+      const { colorless, inGlyph } = this;
+      this.inGlyph = true;
       this.save();
       const level = this.stack.length;
       this.state.matrix = multiply(multiply(this.state.matrix, matrix), font.type3!.matrix);
       this.state.stroke = this.state.fill;
       this.depth++;
       try {
-        yield* this.inside(this.job.file.data(glyph.proc), font.type3!.resources ?? this.resources, undefined);
+        yield* this.inside(this.data(glyph.proc), font.type3!.resources ?? this.resources, undefined);
       } finally {
         this.depth--;
         while (this.stack.length > level) this.restore();
         this.restore();
         this.colorless = colorless;
+        this.inGlyph = inGlyph;
         this.job.active.delete(glyph.proc);
       }
     }
   }
+}
+
+export function readContent(file: PdfFile, stream: Stream, report: Report): Uint8Array {
+  const { bytes, damaged } = file.unfilter(stream);
+  if (damaged) report('a part of the content is damaged; what comes after the damage is missing');
+  return bytes;
+}
+
+const PLAIN_FONT = new Dict();
+for (const [key, name] of [['Type', 'Font'], ['Subtype', 'Type1'], ['BaseFont', 'Helvetica'], ['Encoding', 'WinAnsiEncoding']] as const) PLAIN_FONT.entries.set(key, Name.of(name));
+
+/** 0 to 7 (table 104). Anything else is refused: taken as it is, it would draw no text at all. */
+function textMode(mode: number): number {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 7) throw new Error('an unknown way to draw text');
+  return mode;
 }
 
 /** Any operator that leaves a mark. */
@@ -819,6 +908,7 @@ const latin1 = (bytes: Uint8Array): string => {
   return text;
 };
 const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
+const BLANK = /^\s+$/u;
 
 /** TR and TR2: curves for a printing press; the usual entries leave everything as it is. */
 function changesColors(state: Dict): boolean {
@@ -827,8 +917,20 @@ function changesColors(state: Dict): boolean {
 }
 
 /** Pictures inside the content use short names (table 91); where a file has both, the short one counts. */
-const INLINE_KEYS: Record<string, string> = { BPC: 'BitsPerComponent', CS: 'ColorSpace', D: 'Decode', DP: 'DecodeParms', F: 'Filter', H: 'Height', IM: 'ImageMask', I: 'Interpolate', W: 'Width' };
-const INLINE_SPACES: Record<string, string> = { G: 'DeviceGray', RGB: 'DeviceRGB', CMYK: 'DeviceCMYK', I: 'Indexed' };
+const INLINE_KEYS = Object.entries({ BPC: 'BitsPerComponent', CS: 'ColorSpace', D: 'Decode', DP: 'DecodeParms', F: 'Filter', H: 'Height', IM: 'ImageMask', I: 'Interpolate', W: 'Width' });
+const INLINE_SPACES = new Map(Object.entries({ G: 'DeviceGray', RGB: 'DeviceRGB', CMYK: 'DeviceCMYK', I: 'Indexed' }));
+const longSpace = (name: Name): Name => Name.of(INLINE_SPACES.get(name.name) ?? name.name);
+
+/**
+ * How many operands the operators take that take a fixed number (tables 56 to 105).
+ * Colours in sc and scn depend on the colour space; marked content is left to itself.
+ */
+const OPERANDS = new Map<string, number>(Object.entries({
+  q: 0, Q: 0, cm: 6, w: 1, J: 1, j: 1, M: 1, d: 2, gs: 1,
+  m: 2, l: 2, c: 6, v: 4, y: 4, h: 0, re: 4, S: 0, s: 0, f: 0, F: 0, 'f*': 0, B: 0, 'B*': 0, b: 0, 'b*': 0, n: 0, W: 0, 'W*': 0,
+  g: 1, G: 1, rg: 3, RG: 3, k: 4, K: 4, cs: 1, CS: 1, sh: 1,
+  BT: 0, ET: 0, Tc: 1, Tw: 1, Tz: 1, TL: 1, Ts: 1, Tr: 1, Tf: 2, Td: 2, TD: 2, Tm: 6, 'T*': 0, Tj: 1, TJ: 1, "'": 1, '"': 3, Do: 1,
+}));
 
 const place = (context: Context, [a, b, c, d, e, f]: Matrix): void => context.setTransform(a, b, c, d, e, f);
 const dom = ([a, b, c, d, e, f]: Matrix): DOMMatrix => new DOMMatrix([a, b, c, d, e, f]);

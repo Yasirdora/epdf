@@ -2,8 +2,7 @@
  * Annotations that bring no drawing of their own (ISO 32000-2, 12.5.6): the
  * plain ones are drawn from their description, as other readers do.
  */
-import { Dict, Name, Stream, type PdfValue } from './objects.js';
-import { dictOf } from './update.js';
+import { Dict, Name, Stream, dictOf, latin1Bytes, type PdfValue } from './objects.js';
 
 /** A form in the page's own coordinates; undefined for a kind that has to bring its drawing. */
 export function describe(annotation: Dict): Stream | undefined {
@@ -11,7 +10,8 @@ export function describe(annotation: Dict): Stream | undefined {
   const draw = DRAW[kind];
   const rect = annotation.numbers('Rect');
   if (!Object.prototype.hasOwnProperty.call(DRAW, kind) || !draw || !rect || rect.length < 4) return undefined;
-  const width = annotation.dict('BS')?.number('W') ?? (annotation.array('Border')?.[2] as number | undefined) ?? 1;
+  const border = annotation.array('Border')?.[2];
+  const width = annotation.dict('BS')?.number('W') ?? (typeof border === 'number' ? border : 1);
   const line = color(annotation.numbers('C'), 'RG');
   const fill = color(annotation.numbers('IC'), 'rg');
   const content = draw({ annotation, rect: rect as Rect, width, line, fill });
@@ -20,7 +20,7 @@ export function describe(annotation: Dict): Stream | undefined {
   const state = dictOf({ ca: alpha, CA: alpha, BM: Name.of(kind === 'Highlight' ? 'Multiply' : 'Normal') });
   const box = grown(rect, Math.max(width * 4, 12));
   const entries: Record<string, PdfValue> = { Subtype: Name.of('Form'), BBox: box, Resources: dictOf({ ExtGState: dictOf({ G: state }) }) };
-  return new Stream(dictOf(entries), Uint8Array.from(`/G gs ${width} w ${line} ${fill}\n${content}`, (char) => char.charCodeAt(0)));
+  return new Stream(dictOf(entries), latin1Bytes(`/G gs ${width} w ${line} ${fill}\n${content}`));
 }
 
 type Rect = [number, number, number, number];

@@ -1,4 +1,4 @@
-import { deflateRawSync, deflateSync } from 'node:zlib';
+import { constants, deflateRawSync, deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { inflate, inflateZlib } from '../src/inflate.js';
 
@@ -28,4 +28,15 @@ it('keeps the decoded prefix of a cut compressed block', () => {
 
 it('stops a back reference that crosses the output limit', () => {
   expect(() => inflate(deflateRawSync(repeated), 0, 1024)).toThrow(/larger/);
+});
+
+it('tells data that was cut off inside a block from data that only lacks its last block', () => {
+  const flushed = deflateSync(repeated, { finishFlush: constants.Z_SYNC_FLUSH });
+  let damaged = 0;
+  expect(repeated.equals(inflateZlib(flushed, () => damaged++))).toBe(true);
+  expect(damaged).toBe(0);
+  inflateZlib(flushed.subarray(0, flushed.length - 9), () => damaged++);
+  expect(damaged).toBe(1);
+  inflateZlib(deflateSync(repeated), () => damaged++);
+  expect(damaged).toBe(1);
 });

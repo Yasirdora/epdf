@@ -3,13 +3,19 @@
  * reader speaks in these types.
  */
 
-/** A name such as /Type. The same name is always the same object. */
+const MOST_NAMES = 20000;
+
+/** A name such as /Type. Names are compared by their text; the common ones are kept, so a file holds each only once. */
 export class Name {
   private static readonly known = new Map<string, Name>();
   private constructor(readonly name: string) {}
   static of(name: string): Name {
     let found = Name.known.get(name);
-    if (!found) Name.known.set(name, (found = new Name(name)));
+    if (!found) {
+      found = new Name(name);
+      // The table lives as long as the program: files with names without end must not fill it.
+      if (Name.known.size < MOST_NAMES) Name.known.set(name, found);
+    }
     return found;
   }
 }
@@ -39,6 +45,8 @@ export interface Resolver {
 
 export class Dict {
   readonly entries = new Map<string, PdfValue>();
+  /** True when the file gave a key twice, with different values. The first one counts here; other readers take the last. */
+  repeated = false;
   constructor(private readonly resolver?: Resolver) {}
 
   /** The entry with references followed; null when it is not there. */
@@ -105,3 +113,19 @@ export class Stream {
 }
 
 export const isName = (value: PdfValue | undefined, name: string): boolean => value instanceof Name && value.name === name;
+
+export function dictOf(entries: Record<string, PdfValue>): Dict {
+  const dict = new Dict();
+  for (const [key, value] of Object.entries(entries)) dict.entries.set(key, value);
+  return dict;
+}
+
+/** An entry of a form field or of one of the fields above it, which hand their entries down (12.7.4.1); null when none has it. */
+export function inherited(dict: Dict, key: string): PdfValue {
+  let node: Dict | undefined = dict;
+  for (let i = 0; node && i < 20; i++, node = node.dict('Parent')) if (node.has(key)) return node.get(key);
+  return null;
+}
+
+/** One byte for each character: the text of operators and of names. */
+export const latin1Bytes = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));

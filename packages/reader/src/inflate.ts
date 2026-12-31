@@ -1,7 +1,8 @@
 /**
  * DEFLATE (RFC 1951) for reading. The writer's inflate in @epdf/core is
  * strict, because it checks our own output; this one is made for files of
- * others: fast, and a damaged stream gives what could be read before the damage.
+ * others: fast, and a damaged stream gives what could be read before the
+ * damage. `damaged` is called then, so the reader can say that something is missing.
  */
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
 const LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
@@ -46,7 +47,7 @@ function fixedTables(): { literals: Table; distances: Table } {
 /** The data was cut off or damaged; what came before it is good. */
 class Damaged extends Error {}
 
-export function inflate(input: Uint8Array, start = 0, largest = 1 << 29): Uint8Array {
+export function inflate(input: Uint8Array, start = 0, largest = 1 << 29, damaged?: () => void): Uint8Array {
   let out = new Uint8Array(Math.min(largest, Math.max(1024, input.length * 4)));
   let size = 0;
   let at = start;
@@ -109,9 +110,13 @@ export function inflate(input: Uint8Array, start = 0, largest = 1 << 29): Uint8A
     return { literals: makeTable(lengths.subarray(0, literals)), distances: makeTable(lengths.subarray(literals)) };
   };
 
+  // True between two blocks. Data that ends there is whole: some writers never write the block that says "last".
+  let between = true;
   try {
     for (let last = 0; !last;) {
+      between = true;
       last = take(1);
+      between = false;
       const type = take(2);
       if (type === 3) throw new Damaged();
       if (type === 0) {
@@ -152,14 +157,15 @@ export function inflate(input: Uint8Array, start = 0, largest = 1 << 29): Uint8A
     }
   } catch (error) {
     if (!(error instanceof Damaged)) throw error;
+    if (!between || !size) damaged?.();
   }
   return out.subarray(0, size);
 }
 
 /** With zlib's two header bytes (RFC 1950), or without them if a writer forgot them. */
-export function inflateZlib(input: Uint8Array): Uint8Array {
+export function inflateZlib(input: Uint8Array, damaged?: () => void): Uint8Array {
   let start = 0;
   while (start < 4 && (input[start] === 10 || input[start] === 13)) start++;
   const zlib = (input[start]! & 15) === 8 && ((input[start]! << 8) | input[start + 1]!) % 31 === 0;
-  return inflate(input, zlib ? start + 2 : start);
+  return inflate(input, zlib ? start + 2 : start, undefined, damaged);
 }

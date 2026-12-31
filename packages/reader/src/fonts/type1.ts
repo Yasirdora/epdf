@@ -2,7 +2,7 @@ import { charStrings } from './charstring.js';
 import type { FontProgram } from './index.js';
 import { standardName, standardStrings, expertEncoding } from './names.js';
 import { defaultMatrix, matrix, program, type Matrix } from './program.js';
-import { check, Reader, slice, unsupported, valid } from './reader.js';
+import { check, Reader, unsupported, valid } from './reader.js';
 
 const maxSize = 64 * 1024 * 1024;
 

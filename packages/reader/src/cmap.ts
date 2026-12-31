@@ -13,6 +13,9 @@ interface CodeSpace {
   high: number;
 }
 
+/** Enough for every code of four bytes that a real map lists one by one. */
+const MOST_CODES = 1 << 21;
+
 export class CMap {
   vertical = false;
   readonly spaces: CodeSpace[] = [];
@@ -20,6 +23,8 @@ export class CMap {
   readonly singles = new Map<number, number>();
   readonly texts = new Map<number, string>();
   private sorted = false;
+  /** how many codes ranges may still spell out, all together */
+  private room = MOST_CODES;
 
   /** Two bytes for each code, and the code is the CID. */
   static identity(vertical: boolean): CMap {
@@ -77,6 +82,8 @@ export class CMap {
     else if (kind === 'bfchar' && second instanceof PdfString) this.texts.set(low, utf16(second.bytes));
     else if (kind === 'bfrange' && second instanceof PdfString) {
       const high = Math.min(number(second), low + 0xffff);
+      // Ranges may lie on top of each other, so the map alone doesn't bound the work.
+      if ((this.room -= Math.max(0, high - low + 1)) < 0) throw new Error('cmap: more codes than any font has');
       if (Array.isArray(third)) third.forEach((item, i) => item instanceof PdfString && low + i <= high && this.texts.set(low + i, utf16(item.bytes)));
       else if (third instanceof PdfString) {
         const text = utf16(third.bytes);

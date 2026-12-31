@@ -224,6 +224,8 @@ export class PdfFile implements Resolver {
         const second = field(widths[1]!, 0);
         const third = field(widths[2]!, 0);
         const num = ranges[i]! + k;
+        // Packed, a few bytes can list objects without end; a file can't hold more objects than it has bytes.
+        if (this.places.size > this.bytes.length) throw new Error('file: the cross-reference stream lists more objects than the file can hold');
         if (type === 0) this.place(num, null);
         else if (type === 1) this.place(num, { at: second + this.shift, gen: third });
         else if (type === 2) this.place(num, { within: second, index: third });
@@ -355,7 +357,6 @@ export class PdfFile implements Resolver {
   // ---- a file whose cross-reference data can't be used
 
   private search(options: OpenOptions): void {
-    const { bytes } = this;
     this.repaired = true;
     this.lastXref = -1;
     this.decryptor = undefined;
@@ -448,18 +449,22 @@ export class PdfFile implements Resolver {
 
   private findPages(): Page[] {
     const found: Page[] = [];
-    const seen = new Set<Dict>();
+    // A node of the tree is walked once, so a tree that leads back into itself ends. A page may stand in it
+    // more than once, and then it is shown as often: every reader counts it that way.
+    const walked = new Set<Dict>();
     const walk = (node: PdfValue | undefined, inherited: Dict, depth: number): void => {
       const dict = this.resolve(node);
-      if (!(dict instanceof Dict) || seen.has(dict) || depth > 100 || found.length > 100000) return;
-      seen.add(dict);
+      if (!(dict instanceof Dict) || depth > 100 || found.length > 100000) return;
+      const kids = dict.get('Kids');
+      const isNode = Array.isArray(kids) && !isName(dict.get('Type'), 'Page');
+      if (isNode && walked.has(dict)) return;
+      if (isNode) walked.add(dict);
       const own = new Dict(this);
       for (const key of INHERITED) {
         const value = dict.raw(key) ?? inherited.raw(key);
         if (value !== undefined) own.entries.set(key, value);
       }
-      const kids = dict.get('Kids');
-      if (Array.isArray(kids) && !isName(dict.get('Type'), 'Page')) for (const kid of kids) walk(kid, own, depth + 1);
+      if (isNode) for (const kid of kids) walk(kid, own, depth + 1);
       else found.push(makePage(node instanceof Ref ? node : undefined, dict, own));
     };
     walk(this.root?.raw('Pages'), new Dict(this), 0);
@@ -535,7 +540,8 @@ function objectHead(bytes: Uint8Array, at: number): { num: number; gen: number; 
   while (isSpace(bytes[i])) i--;
   if (!digit(i)) return undefined;
   const genEnd = i + 1;
-  while (digit(i)) i--;
+  // No more digits than a generation has: a row of a million would be more than a call can take.
+  while (digit(i) && genEnd - i < 7) i--;
   const gen = i + 1;
   if (!isSpace(bytes[i])) return undefined;
   while (isSpace(bytes[i])) i--;

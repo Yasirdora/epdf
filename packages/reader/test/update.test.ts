@@ -22,7 +22,7 @@ it.each(['table', 'stream'] as const)('appends a %s revision drawing on the firs
   expect(next.repaired).toBe(false);
   expect(next.xrefIsStream).toBe(kind === 'stream');
   expect(next.trailer.number('Prev')).toBe(file.lastXref);
-  expect(content(next)).toContain('q Q\nQ');
+  expect(content(next)).toMatch(/q Q\n\s*Q/);
   expect(content(next)).toContain('/ePDF1 Do');
   expect(content(next, 1)).toBe('');
   expect(next.pages[1]!.resources?.has('XObject')).toBe(false);
@@ -32,7 +32,7 @@ it.each(['table', 'stream'] as const)('appends a %s revision drawing on the firs
 
 it('closes unmatched saves but ignores q in strings and inline images', () => {
   const file = new PdfFile(pdf({ replace: { 5: stream('q q (q) Tj BI ID q EI Q') } }));
-  expect(content(new PdfFile(draw(file)))).toMatch(/EI Q\nQ Q\s+q 1 0/);
+  expect(content(new PdfFile(draw(file)))).toMatch(/EI Q\n\s*Q Q\s+q 1 0/);
 });
 
 it('preserves earlier drawings through two consecutive updates', () => {

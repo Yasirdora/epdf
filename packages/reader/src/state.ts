@@ -47,9 +47,9 @@ export const firstState = (): State => ({
 export const CAPS: readonly CanvasLineCap[] = ['butt', 'round', 'square'];
 export const JOINS: readonly CanvasLineJoin[] = ['miter', 'round', 'bevel'];
 
-const BLENDS: Record<string, GlobalCompositeOperation> = {
+const BLENDS = new Map<string, GlobalCompositeOperation>(Object.entries({
   Normal: 'source-over', Compatible: 'source-over', Multiply: 'multiply', Screen: 'screen', Overlay: 'overlay', Darken: 'darken', Lighten: 'lighten',
   ColorDodge: 'color-dodge', ColorBurn: 'color-burn', HardLight: 'hard-light', SoftLight: 'soft-light', Difference: 'difference', Exclusion: 'exclusion',
   Hue: 'hue', Saturation: 'saturation', Color: 'color', Luminosity: 'luminosity',
-};
-export const blendOf = (name: string): GlobalCompositeOperation | undefined => BLENDS[name];
+}));
+export const blendOf = (name: string): GlobalCompositeOperation | undefined => BLENDS.get(name);
