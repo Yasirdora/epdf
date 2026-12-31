@@ -2,6 +2,9 @@
 import type { PdfFile } from './file.js';
 import { Dict, Name, Ref, type PdfValue } from './objects.js';
 
+/** The most operands one visibility expression may have, nested ones counted. */
+const MOST_TERMS = 10000;
+
 export class Layers {
   private readonly off = new Set<Dict>();
   private readonly known = new Set<Dict>();
@@ -36,7 +39,7 @@ export class Layers {
     if (!(dict instanceof Dict)) return true;
     if (dict.name('Type') !== 'OCMD') return !this.off.has(dict);
     const expression = dict.get('VE');
-    if (Array.isArray(expression)) return this.evaluate(expression, 0);
+    if (Array.isArray(expression)) return this.evaluate(expression, 0, { left: MOST_TERMS });
     const groups = this.groups(dict.get('OCGs'));
     if (!groups.length) return true;
     const on = groups.map((group) => !this.off.has(group));
@@ -48,14 +51,15 @@ export class Layers {
     }
   }
 
-  private evaluate(expression: PdfValue[], depth: number): boolean {
+  private evaluate(expression: PdfValue[], depth: number, budget: { left: number }): boolean {
     const [operator, ...operands] = expression;
-    if (depth > 30) return true;
+    // Parts of an expression can be shared objects, so a small file can spell out an endless one.
+    if (depth > 30 || (budget.left -= expression.length) < 0) return true;
     const values = operands.map((operand) => {
       const item = this.file.resolve(operand);
       // Only groups and nested expressions are operands. Another membership
       // dictionary could lead straight back to this one.
-      if (Array.isArray(item)) return this.evaluate(item, depth + 1);
+      if (Array.isArray(item)) return this.evaluate(item, depth + 1, budget);
       return !(item instanceof Dict) || !this.off.has(item);
     });
     const name = operator instanceof Name ? operator.name : '';

@@ -224,6 +224,8 @@ export class PdfFile implements Resolver {
         const second = field(widths[1]!, 0);
         const third = field(widths[2]!, 0);
         const num = ranges[i]! + k;
+        // Packed, a few bytes can list objects without end; a file can't hold more objects than it has bytes.
+        if (this.places.size > this.bytes.length) throw new Error('file: the cross-reference stream lists more objects than the file can hold');
         if (type === 0) this.place(num, null);
         else if (type === 1) this.place(num, { at: second + this.shift, gen: third });
         else if (type === 2) this.place(num, { within: second, index: third });
@@ -539,7 +541,8 @@ function objectHead(bytes: Uint8Array, at: number): { num: number; gen: number; 
   while (isSpace(bytes[i])) i--;
   if (!digit(i)) return undefined;
   const genEnd = i + 1;
-  while (digit(i)) i--;
+  // No more digits than a generation has: a row of a million would be more than a call can take.
+  while (digit(i) && genEnd - i < 7) i--;
   const gen = i + 1;
   if (!isSpace(bytes[i])) return undefined;
   while (isSpace(bytes[i])) i--;

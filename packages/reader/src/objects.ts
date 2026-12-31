@@ -3,13 +3,19 @@
  * reader speaks in these types.
  */
 
-/** A name such as /Type. The same name is always the same object. */
+const MOST_NAMES = 20000;
+
+/** A name such as /Type. Names are compared by their text; the common ones are kept, so a file holds each only once. */
 export class Name {
   private static readonly known = new Map<string, Name>();
   private constructor(readonly name: string) {}
   static of(name: string): Name {
     let found = Name.known.get(name);
-    if (!found) Name.known.set(name, (found = new Name(name)));
+    if (!found) {
+      found = new Name(name);
+      // The table lives as long as the program: files with names without end must not fill it.
+      if (Name.known.size < MOST_NAMES) Name.known.set(name, found);
+    }
     return found;
   }
 }
