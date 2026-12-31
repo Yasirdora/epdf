@@ -64,6 +64,7 @@ export class PictureReader {
     const own = dict.value('ColorSpace');
     let space = own === null ? undefined : makeColorSpace(own, resources, this.file.data);
     const samples = this.samples(stream, space?.components, dict.number('BitsPerComponent') ?? 8);
+    if (space && space.components !== samples.components) this.report('a picture has another number of colours than the file says');
     if (space?.components !== samples.components) space = makeColorSpace(samples.space ?? deviceSpace(samples.components), resources, this.file.data);
     const { width, height } = samples;
     const data = new Uint8ClampedArray(width * height * 4);
@@ -81,14 +82,15 @@ export class PictureReader {
   private samples(stream: Stream, components: number | undefined, depth: number): Samples {
     const { dict } = stream;
     const { bytes, picture, damaged } = this.file.unfilter(stream);
-    if (damaged) this.report('a picture is damaged; a part of it is missing');
+    const lost = (): void => this.report('a picture is damaged; a part of it is missing');
+    if (damaged) lost();
     let width = whole(dict.number('Width'));
     let height = whole(dict.number('Height'));
     if (picture && /^(DCT|DCTDecode)$/.test(picture.filter)) {
-      const jpeg = decodeJpeg(bytes, picture.parms?.number('ColorTransform'));
+      const jpeg = decodeJpeg(bytes, picture.parms?.number('ColorTransform'), lost);
       return { ...jpeg, bits: 8 };
     }
-    if (picture?.filter === 'JPXDecode') return fromJpx(decodeJpx(bytes), components);
+    if (picture?.filter === 'JPXDecode') return fromJpx(decodeJpx(bytes, lost), components);
     if (!width || !height || width * height > MOST_PIXELS) throw new Error('picture: its size makes no sense');
     if (picture?.filter === 'JBIG2Decode') {
       const globals = picture.parms?.stream('JBIG2Globals');
@@ -102,9 +104,14 @@ export class PictureReader {
       const columns = parms?.number('Columns') ?? 1728;
       const options = { k: parms?.number('K') ?? 0, columns, rows: parms?.number('Rows') ?? height };
       const flags = { endOfLine: parms?.bool('EndOfLine') ?? false, encodedByteAlign: parms?.bool('EncodedByteAlign') ?? false, endOfBlock: parms?.bool('EndOfBlock') ?? true, blackIs1: parms?.bool('BlackIs1') ?? false };
-      return { width, height, components: 1, bits: 1, data: unpack(decodeCcitt(bytes, { ...options, ...flags }), width, height, 1, 1, (columns + 7) >> 3) };
+      const lines = decodeCcitt(bytes, { ...options, ...flags });
+      const stride = (columns + 7) >> 3;
+      if (lines.length < stride * height) lost();
+      return { width, height, components: 1, bits: 1, data: unpack(lines, width, height, 1, 1, stride) };
     }
     const count = components ?? 1;
+    // Two bytes less can be a line break that a writer took for its own; more is a part of the picture.
+    if (bytes.length + 2 < ((width * count * depth + 7) >> 3) * height) lost();
     return { width, height, components: count, bits: depth, data: unpack(bytes, width, height, count, depth) };
   }
 }

@@ -15,6 +15,8 @@ interface CodeSpace {
 
 /** Enough for every code of four bytes that a real map lists one by one. */
 const MOST_CODES = 1 << 21;
+/** Every code is looked for in all of them; real maps have a handful. */
+const MOST_SPACES = 1000;
 
 export class CMap {
   vertical = false;
@@ -76,7 +78,10 @@ export class CMap {
   private row(kind: string, [first, second, third]: PdfValue[]): void {
     if (!(first instanceof PdfString)) return;
     const low = number(first);
-    if (kind === 'codespacerange' && second instanceof PdfString) this.spaces.push({ length: first.bytes.length, low, high: number(second) });
+    if (kind === 'codespacerange' && second instanceof PdfString) {
+      if (this.spaces.length >= MOST_SPACES) throw new Error('cmap: more code spaces than any font has');
+      this.spaces.push({ length: first.bytes.length, low, high: number(second) });
+    }
     else if (kind === 'cidchar' && typeof second === 'number') this.singles.set(low, second);
     else if (kind === 'cidrange' && second instanceof PdfString && typeof third === 'number') this.ranges.push({ low, high: number(second), cid: third });
     else if (kind === 'bfchar' && second instanceof PdfString) this.texts.set(low, utf16(second.bytes));

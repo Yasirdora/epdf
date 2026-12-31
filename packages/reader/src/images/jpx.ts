@@ -420,7 +420,7 @@ function segment(input: Reader): Reader {
   return new Reader(input.take(input.word() - 2));
 }
 
-function readTiles(input: Reader, grid: Grid, main: Settings): Map<number, Tile> {
+function readTiles(input: Reader, grid: Grid, main: Settings, lost: () => void): Map<number, Tile> {
   const tiles = new Map<number, Tile>();
   const ppm: Uint8Array[] = [];
   let headers: Reader | undefined;
@@ -476,6 +476,7 @@ function readTiles(input: Reader, grid: Grid, main: Settings): Map<number, Tile>
     }
   } catch (error) {
     if (!(error instanceof Truncated)) throw error;
+    lost();
   }
   return tiles;
 }
@@ -870,7 +871,7 @@ function readPacket(packet: Packet, part: Part, flags: number, budget: Budget): 
   }
 }
 
-function unpack(tile: Tile, main: Settings, area: Area, resolutions: Resolution[][], order: Order, budget: Budget): void {
+function unpack(tile: Tile, main: Settings, area: Area, resolutions: Resolution[][], order: Order, budget: Budget, lost: () => void): void {
   const changes = main.changes.length ? main.changes : [{
     order: order.progression, startComp: 0, endComp: resolutions.length,
     startRes: 0, endRes: 33, endLayer: order.layers,
@@ -889,6 +890,7 @@ function unpack(tile: Tile, main: Settings, area: Area, resolutions: Resolution[
     }
   } catch (error) {
     if (!(error instanceof Truncated)) throw error;
+    lost();
   }
 }
 
@@ -1336,7 +1338,7 @@ function writeSamples(picture: JpxPicture, grid: Grid, res: Resolution, samples:
 }
 
 function decodeTile(grid: Grid, number: number, main: Settings, tile: Tile, picture: JpxPicture,
-                    channels: Channel[][], budget: Budget): void {
+                    channels: Channel[][], budget: Budget, lost: () => void): void {
   const x = grid.tx + (number % grid.across) * grid.tw;
   const y = grid.ty + Math.floor(number / grid.across) * grid.th;
   const area = {
@@ -1346,7 +1348,7 @@ function decodeTile(grid: Grid, number: number, main: Settings, tile: Tile, pict
   const order = tile.settings.order ?? main.order ?? fail('missing COD');
   budget.beginTile();
   const levels = buildResolutions(grid, area, main, tile.settings, budget);
-  unpack(tile, main, area, levels, order, budget);
+  unpack(tile, main, area, levels, order, budget, lost);
   const write = (i: number, samples: Samples) => {
     const component = levels[i]!;
     writeSamples(picture, grid, component[component.length - 1]!, samples, channels[i]!);
@@ -1368,18 +1370,19 @@ function decodeTile(grid: Grid, number: number, main: Settings, tile: Tile, pict
   for (let i = order.mct ? 3 : 0; i < levels.length; i++) write(i, reconstruct(levels[i]!));
 }
 
-export function decodeJpx(data: Uint8Array): JpxPicture {
+/** `lost` is called when the data ends before the picture does. */
+export function decodeJpx(data: Uint8Array, lost: () => void = () => {}): JpxPicture {
   const meta: Metadata = {};
   const input = new Reader(data);
   const stream = data[0] === 255 ? input : boxes(input, meta);
   if (!stream || !stream.marker(0x4f) || marker(stream) !== 0x51) fail('missing JPEG 2000 codestream');
   const grid = readGrid(segment(stream), meta);
   const main = new Settings();
-  const tiles = readTiles(stream, grid, main);
+  const tiles = readTiles(stream, grid, main, lost);
   if (!tiles.size) fail('missing tile data');
   const { picture, channels } = output(grid, meta);
   const budget = new Budget();
-  for (const [number, tile] of tiles) decodeTile(grid, number, main, tile, picture, channels, budget);
+  for (const [number, tile] of tiles) decodeTile(grid, number, main, tile, picture, channels, budget, lost);
   if (picture.colour === 'ycc') convertYcc(picture);
   return picture;
 }

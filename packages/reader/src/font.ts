@@ -92,6 +92,28 @@ function systemFont(name: string, descriptor: Dict | undefined): SystemFont {
   };
 }
 
+/** Names of fonts that came with the systems of East Asia, and the encoding their codes are in. */
+const EASTERN: ReadonlyArray<readonly [encoding: string, names: RegExp]> = [
+  ['gbk', /[宋黑楷仿隶圆魏]|华文|方正|SimSun|SimHei|SimKai|FangSong|KaiTi/i],
+  ['big5', /明體|標楷|正黑|MingLiU|DFKai/i],
+  ['shift_jis', /明朝|ゴシック|ＭＳ|MS-?P?(Gothic|Mincho)/i],
+  ['euc-kr', /바탕|돋움|굴림|궁서|Batang|Dotum|Gulim|Gungsuh/i],
+];
+
+/** The name itself is written in the encoding, or in Latin letters. */
+function easternDecoder(name: string): TextDecoder | undefined {
+  const bytes = Uint8Array.from(name, (char) => char.charCodeAt(0));
+  for (const [encoding, names] of EASTERN) {
+    try {
+      const decoder = new TextDecoder(encoding);
+      if (names.test(name) || (/[\x80-\xff]/.test(name) && names.test(decoder.decode(bytes)))) return decoder;
+    } catch {
+      // This place knows no encoding of East Asia; the letters are drawn as the file names them.
+    }
+  }
+  return undefined;
+}
+
 function toUnicode(dict: Dict, read: Read): CMap | undefined {
   const stream = dict.stream('ToUnicode');
   if (!stream) return undefined;
@@ -127,6 +149,8 @@ class SimpleFont implements Font {
   private readonly standard: StandardFontName | undefined;
   private readonly unicode: CMap | undefined;
   private readonly procs: Dict | undefined;
+  /** codes of one or two bytes in an encoding of East Asia, which the file doesn't mention */
+  private readonly eastern: TextDecoder | undefined;
 
   constructor(dict: Dict, read: Read, private readonly report: Report) {
     const descriptor = dict.dict('FontDescriptor');
@@ -143,6 +167,7 @@ class SimpleFont implements Font {
     this.first = dict.number('FirstChar') ?? 0;
     this.missing = descriptor?.number('MissingWidth') ?? 0;
     this.unicode = toUnicode(dict, read);
+    this.eastern = this.program || this.type3 || this.unicode ? undefined : easternDecoder(this.name);
     const encoding = dict.get('Encoding');
     const base = encoding instanceof Name ? encoding.name : encoding instanceof Dict ? encoding.name('BaseEncoding') : undefined;
     this.named = base !== undefined || (encoding instanceof Dict && encoding.has('Differences'));
@@ -167,8 +192,29 @@ class SimpleFont implements Font {
   }
 
   glyphs(bytes: Uint8Array): Glyph[] {
+    if (this.eastern) return this.easternGlyphs(bytes, this.eastern);
     const all: Glyph[] = [];
     for (const code of bytes) all.push((this.cache[code] ??= this.glyph(code)));
+    return all;
+  }
+
+  /**
+   * Old programs of China, Japan and Korea named a font of their system as if it
+   * had 256 signs and wrote two of its codes for one letter. Taken by the
+   * encoding the file names, they would come out as rows of accented letters.
+   */
+  private easternGlyphs(bytes: Uint8Array, decoder: TextDecoder): Glyph[] {
+    const all: Glyph[] = [];
+    for (let i = 0; i < bytes.length; i++) {
+      const code = bytes[i]!;
+      const pair = code > 0x80 && i + 1 < bytes.length ? decoder.decode(bytes.subarray(i, i + 2)) : '';
+      if (pair.length !== 1 || pair === '\ufffd') {
+        all.push((this.cache[code] ??= this.glyph(code)));
+        continue;
+      }
+      this.report(`the font ${this.name} isn't in the file; its codes are read as ${decoder.encoding}`);
+      all.push({ width: this.width(code, undefined) + this.width(bytes[++i]!, undefined), space: false, text: pair });
+    }
     return all;
   }
 
@@ -184,6 +230,8 @@ class SimpleFont implements Font {
     } else if (this.program) {
       glyph.gid = this.program.kind === 'truetype' ? this.trueTypeGlyph(this.program, code, name) : this.namedGlyph(this.program, code, name);
       if (!text) glyph.text = textOfName(this.program.nameOf(glyph.gid));
+      // The widths are required; where they are left out all the same, the font knows them.
+      if (!this.widths.length && !this.standard) glyph.width = (this.program.advance(glyph.gid) ?? 0) * this.program.matrix[0] * 1000 || glyph.width;
     } else if (!text && name && name !== '.notdef') this.report(`the font ${this.name} isn't in the file and its sign "${name}" is unknown`);
     else if (!text && !name && glyph.width > 0) this.report(`the font ${this.name} isn't in the file, and the file doesn't say which signs it means`);
     // A font of signs with an order of its own, and nothing that tells it: ordinary letters are all that can be drawn.

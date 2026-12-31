@@ -16,6 +16,8 @@ export interface Drawn {
   text?: string;
   /** how many segments the path has */
   segments?: number;
+  lineWidth?: number;
+  canvas?: { width: number; height: number };
 }
 
 class FakePath {
@@ -84,7 +86,7 @@ class FakeContext {
   stroke(path?: FakePath): void { this.note('stroke', { segments: path?.segments ?? 0 }); }
   fillRect(): void { this.note('fillRect'); }
   fillText(text: string): void { this.note('fillText', { text }); }
-  strokeText(text: string): void { this.note('strokeText', { text }); }
+  strokeText(text: string): void { this.note('strokeText', { text, lineWidth: this.lineWidth }); }
   drawImage(): void { this.note('drawImage'); }
   measureText(text: string): { width: number } { return { width: text.length * 50 }; }
   createPattern(): { setTransform(): void } { return { setTransform() {} }; }

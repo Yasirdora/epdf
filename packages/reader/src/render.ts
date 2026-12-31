@@ -108,12 +108,13 @@ function* drawAnnotations(painter: Painter, job: Job, page: Page): Generator<voi
       if (place) yield* painter.form(form, place);
       else if (!box || box.length < 4) painter.report('the picture of an annotation has no size');
       const wanted = field && textOf(field);
-      if (wanted && job.letters === letters) painter.report('a filled field is shown empty');
+      // A box may be ticked with a drawn line, and the other buttons of its group are empty by right.
+      if (field && field.kind !== 'Btn' && isFilled(field) && job.letters === letters) painter.report('a filled field is shown empty');
       else if (wanted && !sameText(wanted, job.text.slice(before).join(''))) painter.report('a field shows another text than the value it holds');
     } else if (!annotation.has('AP')) {
       const described = describe(annotation);
       if (described) yield* painter.form(described);
-      else if (field && textOf(field)) painter.report('a filled field has no picture of its own');
+      else if (field && isFilled(field)) painter.report('a filled field has no picture of its own');
       else if (HAS_TO_SHOW.has(annotation.name('Subtype') ?? '')) painter.report(`a comment (${annotation.name('Subtype')}) has no picture of its own`);
     }
   }
@@ -148,14 +149,24 @@ function fieldOf(annotation: Dict): Field | undefined {
 const PASSWORD = 1 << 13;
 const PUSH_BUTTON = 1 << 16;
 
+/** True for a field that has something to show, whatever it looks like: text, a choice, a box that is ticked. */
+function isFilled({ kind, value, flags }: Field): boolean {
+  if (kind === 'Btn') return !(flags & PUSH_BUTTON) && value instanceof Name && value.name !== 'Off';
+  if (kind !== 'Tx' && kind !== 'Ch') return false;
+  const values = Array.isArray(value) ? value : [value];
+  return values.some((item) => item instanceof PdfString && /\S/.test(decoded(item)));
+}
+
+/** A text string (7.9.2.2): UTF-16 behind its mark, else one byte for each character. */
+const decoded = ({ bytes, latin1 }: PdfString): string => (bytes[0] === 0xfe && bytes[1] === 0xff ? utf16(bytes.subarray(2)) : latin1);
+
 /**
  * The text a field holds and its picture has to show; undefined for an empty field and for one whose
  * picture may differ by rule: a choice shows another name for its value, a password shows dots.
  */
 function textOf({ kind, value, flags, formatted }: Field): string | undefined {
   if (kind !== 'Tx' || flags & PASSWORD || formatted || !(value instanceof PdfString)) return undefined;
-  const { bytes } = value;
-  const text = bytes[0] === 0xfe && bytes[1] === 0xff ? utf16(bytes.subarray(2)) : value.latin1;
+  const text = decoded(value);
   return /\S/.test(text) ? text : undefined;
 }
 

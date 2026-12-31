@@ -50,8 +50,13 @@ export class TooLong extends Error {}
 const DEEPEST = 24;
 /** Letters and spaces collected as a page's text: more than a page of print holds; a form drawn without end stops here. */
 const MOST_TEXT = 1 << 20;
-/** Cells of patterns kept for one page; each can be as large as 3000 pixels square. */
+/** Cells of patterns kept for one page; each can be as large as LARGEST_TILE square. */
 const MOST_TILES = 32;
+/** How far a letter of another font may be widened to the width the file gives. */
+const WIDEST_FIT = 1.3;
+/** The largest side of a pattern's cell in pixels, and how many larger ones are drawn one by one. */
+const LARGEST_TILE = 3000;
+const MOST_SINGLE_CELLS = 64;
 /** The size system fonts are set in before they are scaled. */
 const EM = 100;
 
@@ -422,7 +427,7 @@ export class Painter {
     let style: CanvasGradient | CanvasPattern | undefined;
     if (pattern instanceof Stream) {
       const back = invert(matrix);
-      if (!back) return false;
+      if (!back || this.largeCells(pattern, own)) return false;
       const { canvas, base } = this.tile(pattern, own, color);
       style = context.createPattern(canvas, 'repeat')!;
       style.setTransform(dom(multiply(back, multiply(own, invert(base)!))));
@@ -481,6 +486,16 @@ export class Painter {
   }
 
   private fillTiles(layer: Context, pattern: Stream, matrix: Matrix, color: string): void {
+    const large = this.largeCells(pattern, matrix);
+    if (large) {
+      const own = this.layer();
+      for (const [x, y] of large) this.drawCell(own.canvas, pattern, multiply(matrix, [1, 0, 0, 1, x, y]), color);
+      own.setTransform(1, 0, 0, 1, 0, 0);
+      layer.setTransform(1, 0, 0, 1, 0, 0);
+      layer.drawImage(own.canvas, 0, 0);
+      this.job.spare.push(own);
+      return;
+    }
     const { canvas, base } = this.tile(pattern, matrix, color);
     const fill = layer.createPattern(canvas, 'repeat')!;
     fill.setTransform(dom(multiply(matrix, invert(base)!)));
@@ -489,19 +504,58 @@ export class Painter {
     layer.fillRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
-  /** One cell of a pattern, drawn once for each size and colour. `base` takes the pattern's space to the cell's pixels. */
-  private tile(pattern: Stream, matrix: Matrix, color: string): { canvas: Canvas; base: Matrix } {
+  /**
+   * Where the cells of a pattern stand whose steps are too large for one tile:
+   * made smaller and stretched again they would be blurred. Only a few of them
+   * can be seen, so they are drawn on the page one by one. Undefined for a
+   * pattern that is repeated as a tile.
+   */
+  private largeCells(pattern: Stream, matrix: Matrix): Array<[x: number, y: number]> | undefined {
+    const { box, stepX, stepY } = cellOf(pattern.dict);
+    const back = invert(matrix);
+    if (!back || Math.max(stepX * Math.hypot(matrix[0], matrix[1]), stepY * Math.hypot(matrix[2], matrix[3])) <= LARGEST_TILE) return undefined;
+    const { width, height } = this.canvas;
+    const corners = [apply(back, 0, 0), apply(back, width, 0), apply(back, 0, height), apply(back, width, height)];
+    const reach = (i: 0 | 1, low: number, high: number, step: number): number[] => {
+      const seen = corners.map((corner) => corner[i]);
+      const first = Math.ceil((Math.min(...seen) - high) / step);
+      const count = Math.floor((Math.max(...seen) - low) / step) - first + 1;
+      return Array.from({ length: Math.min(MOST_SINGLE_CELLS + 1, Math.max(0, count)) }, (_, k) => (first + k) * step);
+    };
+    const columns = reach(0, Math.min(box[0]!, box[2]!), Math.max(box[0]!, box[2]!), stepX);
+    const rows = reach(1, Math.min(box[1]!, box[3]!), Math.max(box[1]!, box[3]!), stepY);
+    if (columns.length * rows.length > MOST_SINGLE_CELLS) return undefined;
+    return rows.flatMap((y) => columns.map((x): [number, number] => [x, y]));
+  }
+
+  /** The content of a cell, once. */
+  private drawCell(canvas: Canvas, pattern: Stream, base: Matrix, color: string): void {
     const { dict } = pattern;
     if (this.job.active.has(pattern)) throw new Error('a pattern contains itself');
-    const box = dict.numbers('BBox');
-    const stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
-    const stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
-    if (!box || !stepX || !stepY) throw new Error('a pattern has no size');
+    const data = this.data(pattern);
+    this.job.active.add(pattern);
+    try {
+      const painter = this.child(canvas, base);
+      if (dict.number('PaintType') === 2) {
+        painter.state.fill = painter.state.stroke = { space: undefined, css: color };
+        painter.colorless = true;
+      }
+      painter.box(dict.numbers('BBox')!);
+      for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
+      painter.reset();
+    } finally {
+      this.job.active.delete(pattern);
+    }
+  }
+
+  /** One cell of a pattern, drawn once for each size and colour. `base` takes the pattern's space to the cell's pixels. */
+  private tile(pattern: Stream, matrix: Matrix, color: string): { canvas: Canvas; base: Matrix } {
+    const { box, stepX, stepY } = cellOf(pattern.dict);
     if (stepX * Math.hypot(matrix[0], matrix[1]) < 0.5 || stepY * Math.hypot(matrix[2], matrix[3]) < 0.5) throw new Error('a pattern has steps far below a pixel');
-    const pixels = (step: number, x: number, y: number): number => Math.min(3000, Math.max(1, Math.round(step * Math.hypot(x, y))));
+    const pixels = (step: number, x: number, y: number): number => Math.min(LARGEST_TILE, Math.max(1, Math.round(step * Math.hypot(x, y))));
     const width = pixels(stepX, matrix[0], matrix[1]);
     const height = pixels(stepY, matrix[2], matrix[3]);
-    const uncolored = dict.number('PaintType') === 2;
+    const uncolored = pattern.dict.number('PaintType') === 2;
     const key = [this.job.file.numberOf(pattern), width, height, uncolored ? color : ''].join(' ');
     const known = this.job.tiles.get(key);
     if (known) return known;
@@ -509,23 +563,8 @@ export class Painter {
     const base: Matrix = [width / stepX, 0, 0, height / stepY, (-box[0]! * width) / stepX, (-box[1]! * height) / stepY];
     // A cell larger than its step reaches into the cells after it.
     const over = (size: number, step: number): number => Math.min(4, Math.max(0, Math.ceil(size / step - 1.001)));
-    const data = this.data(pattern);
-    this.job.active.add(pattern);
-    try {
-      for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
-        for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) {
-          const painter = this.child(tile, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]));
-          if (uncolored) {
-            painter.state.fill = painter.state.stroke = { space: undefined, css: color };
-            painter.colorless = true;
-          }
-          painter.box(box);
-          for (const _ of painter.content(data, dict.dict('Resources') ?? this.resources));
-          painter.reset();
-        }
-      }
-    } finally {
-      this.job.active.delete(pattern);
+    for (let y = -over(box[3]! - box[1]!, stepY); y <= 0; y++) {
+      for (let x = -over(box[2]! - box[0]!, stepX); x <= 0; x++) this.drawCell(tile, pattern, multiply(base, [1, 0, 0, 1, x * stepX, y * stepY]), color);
     }
     const made = { canvas: tile, base };
     // One cell for each size and colour: a page that asks for thousands keeps the newest only.
@@ -850,10 +889,14 @@ export class Painter {
     const actual = context.measureText(sign).width;
     let fit = wanted > 0 && actual > 0 ? wanted / actual : 1;
     if (system.common && Math.abs(fit - 1) > 0.3) fit = 1;
-    place(context, multiply(matrix, [fit / EM, 0, 0, -1 / EM, 0, 0]));
+    // Widened further than this a thin letter becomes a block; it stands in the middle of its place instead.
+    const drawn = Math.min(fit, WIDEST_FIT);
+    place(context, multiply(matrix, [drawn / EM, 0, 0, -1 / EM, ((fit - drawn) * actual) / 2 / EM, 0]));
     if (how === 'fill') context.fillText(sign, 0, 0);
     else {
-      context.lineWidth = (this.state.lineWidth * EM) / (this.state.fontSize || 1);
+      // The size can be negative, and no line is thinner than a pixel (as in strokePath).
+      const pixel = EM / (Math.hypot(matrix[2], matrix[3]) || 1);
+      context.lineWidth = Math.max((this.state.lineWidth * EM) / (Math.abs(this.state.fontSize) || 1), pixel);
       context.strokeText(sign, 0, 0);
     }
   }
@@ -889,6 +932,15 @@ export function readContent(file: PdfFile, stream: Stream, report: Report): Uint
   const { bytes, damaged } = file.unfilter(stream);
   if (damaged) report('a part of the content is damaged; what comes after the damage is missing');
   return bytes;
+}
+
+/** The box of a pattern's cell, and how far the cells stand apart (8.7.3). */
+function cellOf(dict: Dict): { box: number[]; stepX: number; stepY: number } {
+  const box = dict.numbers('BBox');
+  const stepX = Math.abs(dict.number('XStep') ?? 0) || (box ? Math.abs(box[2]! - box[0]!) : 0);
+  const stepY = Math.abs(dict.number('YStep') ?? 0) || (box ? Math.abs(box[3]! - box[1]!) : 0);
+  if (!box || !stepX || !stepY) throw new Error('a pattern has no size');
+  return { box, stepX, stepY };
 }
 
 const PLAIN_FONT = new Dict();

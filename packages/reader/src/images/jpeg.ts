@@ -487,7 +487,7 @@ function decodeBlock(bits: Bits, scan: Scan, part: ScanComponent, base: number, 
   }
 }
 
-function decodeScan(markers: Markers, frame: Frame, scan: Scan, interval: number): void {
+function decodeScan(markers: Markers, frame: Frame, scan: Scan, interval: number, lost: () => void): void {
   const bits = new Bits(markers.data, markers.position);
   const scratch = new Int16Array(64);
   for (const { component } of scan.parts) {
@@ -525,12 +525,18 @@ function decodeScan(markers: Markers, frame: Frame, scan: Scan, interval: number
       }
     } catch (error) {
       if (error !== damaged) throw error;
+      lost();
     }
     if (end === total) break;
     const found = bits.nextRestart();
-    if (found === undefined) break;
+    if (found === undefined) {
+      lost();
+      break;
+    }
     // T.81 D.2. A gap in the modulo-eight sequence indicates lost intervals.
-    start = end + ((found - expected + 8) % 8) * interval;
+    const gap = (found - expected + 8) % 8;
+    if (gap) lost();
+    start = end + gap * interval;
     expected = (found + 1) % 8;
     scan.eob = 0;
     for (const part of scan.parts) part.predictor = 0;
@@ -736,8 +742,9 @@ function render(frame: Frame, transform: number | undefined): JpegPicture {
  * Return interleaved 8-bit samples before applying the PDF image's Decode array.
  * DecodeParms overrides Adobe APP14. By default only three-channel data is
  * transformed (YCbCr to RGB). Preserve the stored polarity of CMYK samples.
+ * `lost` is called when a part of the picture is damaged or not there.
  */
-export function decodeJpeg(data: Uint8Array, colorTransform?: number): JpegPicture {
+export function decodeJpeg(data: Uint8Array, colorTransform?: number, lost: () => void = () => {}): JpegPicture {
   const markers = new Markers(data);
   if (!markers.start()) invalid('missing SOI');
   const tables = new Tables();
@@ -755,7 +762,7 @@ export function decodeJpeg(data: Uint8Array, colorTransform?: number): JpegPictu
       if (!scanned && data[markers.position] === 255 && data[markers.position + 1] === 0xd9) {
         invalid('missing dimensions or scan data');
       }
-      decodeScan(markers, frame, readScan(frame, tables, body), interval);
+      decodeScan(markers, frame, readScan(frame, tables, body), interval, lost);
       scanned = true;
     } else if (code === 0xdb) {
       tables.defineQuant(body);
@@ -775,5 +782,7 @@ export function decodeJpeg(data: Uint8Array, colorTransform?: number): JpegPictu
     }
   }
   if (!frame || !scanned) invalid('missing frame or scan');
+  // Every coefficient has to come, down to its last bit; a scan that is missing altogether leaves some out.
+  if (frame.components.some(({ approximation }) => approximation.some((bit) => bit !== 0))) lost();
   return render(frame, colorTransform ?? adobe);
 }

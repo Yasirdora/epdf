@@ -224,6 +224,12 @@ describe('damaged and unsupported input', () => {
   it('keeps completed packets when a later header ends early', () => {
     const input = stream([...packet(1), ...packet(-1)], { depths: [7, 7] });
     expect(Array.from(decode(input.slice(0, -4)).data)).toEqual([129, 128]);
+    const told = (data: number[]): boolean => {
+      let lost = false;
+      decodeJpx(Uint8Array.from(data), () => (lost = true));
+      return lost;
+    };
+    expect([told(input), told(input.slice(0, -4))]).toEqual([false, true]);
   });
 
   it('accepts truncated JP2 boxes after image data', () => {

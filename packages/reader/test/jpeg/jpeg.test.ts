@@ -300,6 +300,17 @@ describe('damage and unsupported features', () => {
       }
     }
   });
+
+  it('tells that a part is lost when a picture ends too early, and only then', () => {
+    const told = (bytes: Uint8Array): boolean => {
+      let lost = false;
+      decodeJpeg(bytes, undefined, () => (lost = true));
+      return lost;
+    };
+    expect(told(progressive)).toBe(false);
+    expect(told(progressive.subarray(0, progressive.length - 2))).toBe(false); // without its last marker
+    expect(told(progressive.subarray(0, progressive.length - 40))).toBe(true);
+  });
 });
 
 // Pillow 11.3, 19 by 17 RGB gradient, quality 93, progressive 4:2:0, restart every MCU row.

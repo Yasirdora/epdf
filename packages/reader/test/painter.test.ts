@@ -1,7 +1,7 @@
 /** A page is drawn right, or `missing` says what is not: nothing may be left out or guessed in silence. */
 import { deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { long, sfnt, word, zeros } from './fonts/fixtures.js';
+import { long, mapping, sfnt, word, zeros } from './fonts/fixtures.js';
 import { draw } from './helpers/canvas.js';
 import { pdf, stream } from './helpers/pdf.js';
 
@@ -87,13 +87,14 @@ it('reports a Type 3 sign that has no drawing', async () => {
 });
 
 /** A TrueType font with one triangle and no table that says which code it belongs to. */
-function triangleFont(): string {
+function triangleFont(advance?: number): string {
   const glyph = [0, 1, ...zeros(8), ...word(2), 0, 1, 255, 73, 2, ...[10, 30, -30].flatMap(word), ...[0, 0, 30].flatMap(word)];
   const data = sfnt('\x00\x01\0\0', {
     head: [...zeros(18), ...word(2048), ...zeros(30), ...word(0)],
     maxp: [...long(65536), ...word(2)],
     glyf: glyph.length % 2 ? [...glyph, 0] : glyph,
     loca: [...word(0), ...word(0), ...word((glyph.length + 1) >> 1)],
+    ...(advance === undefined ? {} : { hhea: [...zeros(34), ...word(2)], hmtx: [advance, 0, advance, 0].flatMap(word), cmap: mapping([1, 0, [...word(0), ...word(262), ...word(0), 0, 1, ...zeros(254)]]) }),
   });
   return stream(String.fromCharCode(...data));
 }
@@ -121,6 +122,8 @@ it.each([
   ['is a password', '/FT /Tx /Ff 8192 /V (secret) /AP << /N 7 0 R >>', amount('******'), []],
   ['is written by a script of the form', '/FT /Tx /V (1000) /AA << /F << /S /JavaScript >> >> /AP << /N 7 0 R >>', amount('1,000.00'), []],
   ['is empty', '/FT /Tx /AP << /N 7 0 R >>', '/Tx BMC EMC', []],
+  ['is a choice under another name', '/FT /Ch /V (de) /AP << /N 7 0 R >>', amount('Germany'), []],
+  ['is a choice that is not shown', '/FT /Ch /V (de) /AP << /N 7 0 R >>', '/Tx BMC EMC', ['a filled field is shown empty']],
 ])('tells when the picture of a text field and its value disagree: a field that %s', async (_, widget, picture, expected) => {
   expect((await draw(field(widget, picture))).missing).toEqual(expected);
 });
@@ -134,6 +137,20 @@ it.each([
 ])('tells when a check box with %s is not drawn as its value says', async (state, expected) => {
   const widget = `/FT /Btn ${state} /AP << /N << /Yes 7 0 R /Off 7 0 R >> >>`;
   expect((await draw(field(widget, 'n'))).missing).toEqual(expected);
+});
+
+it.each([
+  ['/FT /Tx /V (1000)', true],
+  ['/FT /Tx /V (1000) /AA << /F << /S /JavaScript >> >>', true],
+  ['/FT /Ch /V (Germany)', true],
+  ['/FT /Ch /V [(Germany) (France)]', true],
+  ['/FT /Btn /V /Yes', true],
+  ['/FT /Btn /V /Off', false],
+  ['/FT /Btn /Ff 65536', false],
+  ['/FT /Tx /V ( )', false],
+  ['/FT /Ch', false],
+])('tells of a filled field without a picture: %s', async (widget, told) => {
+  expect((await draw(field(widget, ''))).missing).toEqual(told ? ['a filled field has no picture of its own'] : []);
 });
 
 it('reports an annotation whose picture has no size', async () => {
@@ -178,4 +195,72 @@ it('reports content that was cut off, and draws what came before', async () => {
   const { drawn, missing } = await draw(page('', '', { 5: stream(cut, '/Filter /FlateDecode') }));
   expect(drawn.some(({ op }) => op === 'fill')).toBe(true);
   expect(missing).toContain('a part of the content is damaged; what comes after the damage is missing');
+});
+
+// ---- letters of other fonts
+
+const plain = (more: string) => `<< /Type /Font /Subtype /Type1 /BaseFont /Foo /Encoding /WinAnsiEncoding ${more} >>`;
+
+it('outlines letters whose size is negative as thick as others', async () => {
+  const widths = async (size: number) => (await draw(page(`2 Tr 2 w BT /F1 ${size} Tf (A) Tj ET`, '/Font << /F1 6 0 R >>', { 6: plain('') }))).drawn.filter(({ op }) => op === 'strokeText').map(({ lineWidth }) => lineWidth);
+  expect(await widths(-10)).toEqual([20]);
+  expect(await widths(10)).toEqual([20]);
+});
+
+it('never outlines letters thinner than a pixel', async () => {
+  const { drawn } = await draw(page('1 Tr 0 w BT /F1 10 Tf (A) Tj ET', '/Font << /F1 6 0 R >>', { 6: plain('') }));
+  expect(drawn.find(({ op }) => op === 'strokeText')!.lineWidth).toBeCloseTo(10);
+});
+
+it('widens a letter a little to the width of the file, and puts it in the middle of a much wider place', async () => {
+  // The canvas of the tests says that a letter is half as wide as the font is high.
+  const placed = async (width: number) => (await draw(text(plain(`/FirstChar 65 /LastChar 65 /Widths [${width}]`), '(A)'))).drawn.find(({ op }) => op === 'fillText')!.transform;
+  const [little, much, less] = [await placed(600), await placed(1000), await placed(250)];
+  expect([little, much, less].map(([scale]) => Math.round(scale! * 1000))).toEqual([120, 130, 50]);
+  expect([little, much, less].map(([, , , , x]) => Math.round(x! * 1000))).toEqual([0, 1750, 0]);
+});
+
+it('takes the widths of a font in the file from the font when the file leaves them out', async () => {
+  const own = (more: string) => `<< /Type /Font /Subtype /TrueType /BaseFont /Own ${more} /FontDescriptor << /Flags 4 /FontFile2 7 0 R >> >>`;
+  const font = triangleFont(700);
+  const steps = async (more: string) => {
+    const { drawn } = await draw(text(own(more), '(\\001\\001)', { 7: font }));
+    const at = drawn.filter(({ op }) => op === 'fill').map(({ transform }) => transform[4]!);
+    return at[1]! - at[0]!;
+  };
+  expect(await steps('')).toBeCloseTo((700 / 2048) * 10);
+  expect(await steps('/FirstChar 1 /LastChar 1 /Widths [500]')).toBeCloseTo(5);
+});
+
+it.each([
+  ['the name in its own encoding', '/#CB#CE#CC#E5', '\\xc4\\xbf\\xc2\\xbc', '目录', 'gbk'],
+  ['a Latin name', '/SimSun', '\\xc4\\xbf \\xc2\\xbcA', '目 录A', 'gbk'],
+  ['Japanese', '/MS-Mincho', '\\x93\\xfa\\x96\\x7b', '日本', 'shift_jis'],
+])('reads the two-byte codes of an old font of East Asia that is not in the file: %s', async (_, name, shown, expected, encoding) => {
+  const font = `<< /Type /Font /Subtype /TrueType /BaseFont ${name} /Encoding /WinAnsiEncoding /FirstChar 0 /LastChar 255 /Widths [${'500 '.repeat(256)}] /FontDescriptor << /Flags 4 >> >>`;
+  const { drawn, missing, text: heard } = await draw(text(font, `(${shown.replace(/\\x(..)/g, (_all, hex: string) => String.fromCharCode(parseInt(hex, 16)))})`));
+  expect(heard).toBe(expected);
+  expect(drawn.filter(({ op }) => op === 'fillText').map(({ text: sign }) => sign).join('')).toBe(expected.replace(' ', ''));
+  expect(missing).toHaveLength(1);
+  expect(missing[0]).toContain(`its codes are read as ${encoding}`);
+});
+
+// ---- patterns and pictures
+
+it('draws the cells of a pattern one by one when they are larger than a tile can be', async () => {
+  const cell = (step: number) => stream('1 0 0 rg 0 0 50 50 re f', `/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 50 50] /XStep ${step} /YStep ${step}`);
+  const reds = async (step: number) => (await draw(page('/Pattern cs /P scn 0 0 200 300 re f', '/Pattern << /P 7 0 R >>', { 7: cell(step) }))).drawn.filter(({ op, fill }) => op === 'fill' && fill === '#ff0000');
+  // As a tile the cell would be shrunk to 3000 pixels for 90000 and blurred when it is stretched again.
+  expect((await reds(90000)).map(({ transform }) => transform)).toEqual([[1, 0, 0, -1, 0, 300]]);
+  expect(await reds(100)).toHaveLength(1);
+});
+
+const picture = (entries: string, data: string) => page('q 10 0 0 10 0 0 cm /I Do Q', '/XObject << /I 7 0 R >>', { 7: stream(data, `/Type /XObject /Subtype /Image ${entries}`) });
+
+it.each([
+  ['is whole', 12, []],
+  ['lacks two bytes, as when a line break was taken for its end', 10, []],
+  ['lacks a row', 8, ['a picture is damaged; a part of it is missing']],
+])('tells when the data of a picture is too short: one that %s', async (_, length, expected) => {
+  expect((await draw(picture('/Width 4 /Height 3 /BitsPerComponent 8 /ColorSpace /DeviceGray', 'x'.repeat(length)))).missing).toEqual(expected);
 });

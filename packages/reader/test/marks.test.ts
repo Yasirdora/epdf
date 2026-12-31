@@ -184,3 +184,16 @@ it('adds a stamp to a page whose content it can\'t read, where drawing after it 
   expect(stampsOf(next)).toHaveLength(1);
   expect(serialize(next.pages[1]!.dict.raw('Contents')!)).toEqual(serialize(file.pages[1]!.dict.raw('Contents')!));
 });
+
+it('leaves the empty signature fields of a signed file as they are', () => {
+  const file = new PdfFile(pdf({ replace: {
+    1: '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 8 0 R] >> >>',
+    4: '<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [8 0 R] >>',
+    6: '<< /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /V 7 0 R >>',
+    7: '<< /Type /Sig /Filter /Adobe.PPKLite /Contents <00> /ByteRange [0 1 2 3] >>',
+    8: '<< /Subtype /Widget /FT /Sig /Rect [5 260 70 290] /F 4 >>',
+  } }));
+  const next = new PdfFile(addMarks(file, [ink]));
+  expect((next.object(8) as Dict).number('F')).toBe(4);
+  expect(stampsOf(next)).toHaveLength(1);
+});

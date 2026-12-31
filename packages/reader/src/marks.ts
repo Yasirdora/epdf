@@ -84,7 +84,8 @@ export function addMarks(file: PdfFile, marks: readonly Mark[], options: MarkOpt
     const page = file.pages[mark.page];
     if (!page) throw new Error(`marks: there is no page ${mark.page + 1}`);
     if (!(mark.width > 0 && mark.height > 0)) continue;
-    if (mark.kind !== 'text') {
+    // In a signed file the fields stay as they are: changing one is more than a signature may allow for, and the stamp lies above it.
+    if (mark.kind !== 'text' && !signed) {
       for (const field of fields) if (field.page === mark.page && covers(mark, field) && hide(update, file, field)) hidden.add(field.dict);
     }
     const back = invert(pageMatrix(page))!;
